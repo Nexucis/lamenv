@@ -177,6 +177,11 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 	// then it will create a new item in a slice and will use the next recursive loop to set it.
 	i := 0
 	for ok := contains(append(parts, strconv.Itoa(i))); ok; ok = contains(append(parts, strconv.Itoa(i))) {
+		if stop, err := l.stopRecursion(sliceType, append(parts, strconv.Itoa(i))); stop || err != nil {
+			// The element has a self-referencing type, and its prefix is decoded through another field
+			// or no environment variable can be read into it. Like a missing index, it ends the slice.
+			return err
+		}
 		var sliceElem reflect.Value
 		if i < v.Len() {
 			// that means there is already an element in the slice and should just complete or override the value
@@ -202,7 +207,7 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 type structDecoding struct {
 	// depth is the number of parts used to decode the innermost occurrence of the type.
 	depth int
-	// outermost is the number of parts used to decode the outermost occurrence of the type.
+	// outermost is the number of Go fields leading to the outermost occurrence of the type.
 	outermost int
 	// decoded contains the prefixes decoded with a nested occurrence of the type,
 	// since the outermost occurrence started to be decoded.
@@ -211,24 +216,28 @@ type structDecoding struct {
 
 // decodedPrefix describes how a prefix was decoded with a nested occurrence of a struct type.
 type decodedPrefix struct {
-	// fields is the path of the fields leading to the prefix from the outermost occurrence of the type.
+	// fields is the path of the Go fields leading to the prefix from the outermost occurrence of the type.
 	fields string
 	// hasRead is true when an environment variable not read before was read to decode the prefix.
 	hasRead bool
 }
 
-// fields returns the path of the fields leading to the parts from the outermost occurrence of the type, like "a.b".
-func (d *structDecoding) fields(parts []string) string {
-	return strings.Join(parts[d.outermost:], ".")
+// fieldPath returns the path of the Go fields leading to the value being decoded
+// from the outermost occurrence of the struct type d, like "A.B".
+// The names of the Go fields tell apart the fields leading to the same prefix,
+// like a field inlined into a struct having a field with the same name, or two fields with the same tag.
+func (l *Lamenv) fieldPath(d *structDecoding) string {
+	return strings.Join(l.fields[d.outermost:], ".")
 }
 
 // stopRecursion reports whether decoding a value of type t must be stopped,
 // because t is a struct (or a pointer to a struct) already being decoded higher in the tree.
 // It prevents an infinite recursion on a self-referencing type, like a linked list or a tree.
 // Decoding such a type again is only useful when it consumes at least one more part (i.e. it is not inlined into itself)
-// and when at least one environment variable starts with the given parts.
+// and when at least one environment variable starts with the given parts followed by an underscore.
 //
-// Several fields can lead to the same parts, like the fields "a.a" and "a_a" both leading to A_A.
+// Several fields can lead to the same parts, like the fields "a.a" and "a_a" both leading to A_A,
+// or two Go fields with the same name. They are told apart by the path of their Go fields.
 // The parts are only decoded through the first one, otherwise the number of decodings could grow exponentially.
 // It returns an error if an environment variable was read through the first one, since it can be read through the others.
 func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
@@ -240,7 +249,8 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if len(parts) <= d.depth || !contains(parts) {
+	if len(parts) <= d.depth || !containsPrefix(parts) {
+		// a struct only reads the environment variables starting with its prefix followed by an underscore.
 		return true, nil
 	}
 	prefix := buildEnvVariable(parts)
@@ -248,7 +258,7 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	fields := d.fields(parts)
+	fields := l.fieldPath(d)
 	if previous.fields == fields {
 		// the same field is decoded again, like the value of a map key found by several environment variables.
 		return false, nil
@@ -260,6 +270,7 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 }
 
 // enterStruct records that the struct type t is being decoded with the given parts.
+// It adds an element to l.fields for the Go field of the struct being decoded, which the method decodeStruct sets.
 // It returns the function to call once the struct is decoded.
 func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 	d, ok := l.decoding[t]
@@ -267,15 +278,20 @@ func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 		if l.decoding == nil {
 			l.decoding = make(map[reflect.Type]*structDecoding)
 		}
-		l.decoding[t] = &structDecoding{depth: len(parts), outermost: len(parts)}
+		l.decoding[t] = &structDecoding{depth: len(parts), outermost: len(l.fields)}
+		l.fields = append(l.fields, "")
 		return func() {
+			l.fields = l.fields[:len(l.fields)-1]
 			delete(l.decoding, t)
 		}
 	}
 	previousDepth := d.depth
 	d.depth = len(parts)
 	unread := len(l.env)
+	fields := l.fieldPath(d)
+	l.fields = append(l.fields, "")
 	return func() {
+		l.fields = l.fields[:len(l.fields)-1]
 		d.depth = previousDepth
 		prefix := buildEnvVariable(parts)
 		if _, ok := d.decoded[prefix]; ok {
@@ -285,7 +301,7 @@ func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 		if d.decoded == nil {
 			d.decoded = make(map[string]decodedPrefix)
 		}
-		d.decoded[prefix] = decodedPrefix{fields: d.fields(parts), hasRead: len(l.env) < unread}
+		d.decoded[prefix] = decodedPrefix{fields: fields, hasRead: len(l.env) < unread}
 	}
 }
 
@@ -298,6 +314,7 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 			// the field is not exported, so no need to look at it as we won't be able to set it in a later stage
 			continue
 		}
+		l.fields[len(l.fields)-1] = fieldType.Name
 		var fieldName string
 		tags, ok := l.lookupTag(fieldType.Tag)
 		if ok {

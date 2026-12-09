@@ -43,13 +43,19 @@ type Marshaler interface {
 // Maps and pointers (to a struct, string, int, etc) are accepted as object.
 // If an internal pointer within a struct is not initialized,
 // the lamenv package will initialize it if necessary for unmarshalling the provided data.
-// For a self-referencing type (like a linked list or a tree), a nested value of the same type
-// is only initialized when at least one environment variable starts with its prefix.
-// When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
-// the prefix is only decoded through the first one. If an environment variable is read through it,
-// Unmarshal returns an error, since the variable can be read through the other fields too.
 // The object parameter must not be nil.
 // The parts can be used to inject a prefix of the environment variable
+//
+// For a self-referencing type (like a linked list or a tree), a nested value of the same type
+// is only initialized when at least one environment variable starts with its prefix followed by an underscore.
+// When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
+// the prefix is only decoded through the first one. If one of the others is an element of a slice,
+// it ends the slice like a missing index.
+// If an environment variable is read through the first field, Unmarshal returns an error,
+// since the variable can be read through the other fields too. This check has limits: no error is returned
+// when the variable was already read through another field, when it is read by a type implementing Unmarshaler
+// or by a struct inlining the type, or when a map comes after the field reading it,
+// since a map only looks at the variables not read yet.
 //
 // Struct fields are only unmarshalled if they are exported (have an
 // upper case first letter), and are unmarshalled using the field name
@@ -123,6 +129,9 @@ type Lamenv struct {
 	// decoding contains the struct types currently being decoded.
 	// It is used to stop the recursion on a self-referencing type, like a linked list or a tree.
 	decoding map[reflect.Type]*structDecoding
+	// fields contains the names of the Go fields being decoded, one for each struct being decoded,
+	// from the object passed to Unmarshal.
+	fields []string
 }
 
 // New is the method to use to initialize the struct Lamenv.
@@ -217,6 +226,21 @@ func buildEnvVariable(parts []string) string {
 func containStr(series []string, s string) bool {
 	for _, str := range series {
 		if str == s {
+			return true
+		}
+	}
+	return false
+}
+
+// containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
+func containsPrefix(parts []string) bool {
+	prefix := buildEnvVariable(parts) + "_"
+	for _, e := range os.Environ() {
+		envSplit := strings.SplitN(e, "=", 2)
+		if len(envSplit) != 2 {
+			continue
+		}
+		if strings.HasPrefix(envSplit[0], prefix) {
 			return true
 		}
 	}

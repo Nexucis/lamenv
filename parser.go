@@ -68,8 +68,19 @@ type sharedChildren struct {
 // build fills the ring r with the structure of the type t.
 // inlined contains the struct types inlined one into the other since the last ring with a value.
 func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
+	if containsItself(t) {
+		// No environment variable can be decoded into a slice only containing slices of itself, like "type S []S".
+		// So the ring is left without children, which also stops the recursion.
+		return
+	}
 	switch t.Kind() {
 	case reflect.Ptr:
+		if t.Elem().Kind() == reflect.Ptr {
+			// Like the method decode, only one pointer is followed: a pointer to a pointer is read like a leaf.
+			// It also stops the recursion on a pointer to itself, like "type P *P".
+			r.kind = leaf
+			return
+		}
 		b.build(r, t.Elem(), inlined)
 	case reflect.Slice,
 		reflect.Array:
@@ -135,6 +146,27 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 	default:
 		r.kind = leaf
 	}
+}
+
+// containsItself returns true if t is a slice or an array type containing itself, like "type S []S" or "type S []*S".
+// Like the method build, it follows the slices, the arrays and the pointers not pointing to a pointer.
+func containsItself(t reflect.Type) bool {
+	if t.Kind() != reflect.Slice && t.Kind() != reflect.Array {
+		return false
+	}
+	seen := make(map[reflect.Type]bool)
+	for e := t.Elem(); !seen[e]; e = e.Elem() {
+		if e == t {
+			return true
+		}
+		isPointer := e.Kind() == reflect.Ptr && e.Elem().Kind() != reflect.Ptr
+		if !isPointer && e.Kind() != reflect.Slice && e.Kind() != reflect.Array {
+			return false
+		}
+		seen[e] = true
+	}
+	// the elements contain themselves without containing t, like the elements of []S: it is found when building them.
+	return false
 }
 
 // containsType returns true if the type t is in the list types.

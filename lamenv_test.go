@@ -127,6 +127,48 @@ type inlineInner struct {
 	Kids []*inlineInner `json:"kids"`
 }
 
+// ShadowedParent is inlined into shadowingNode, which has a field with the same name.
+// It is exported, since an embedded field is only decoded if its type is exported.
+type ShadowedParent struct {
+	Parent *shadowingNode `json:"parent"`
+}
+
+type shadowingNode struct {
+	ShadowedParent `json:",inline"`
+	Parent         *shadowingNode `json:"parent"`
+	Name           string         `json:"name"`
+}
+
+// aliasRoot, aliasMiddle and aliasFork are inlined into each other, so that the struct types inlined
+// before the fields of aliasFork fill a slice up to its capacity.
+// The field Y of aliasLoop can be read through the fields L and O.B.L of aliasFork.
+type aliasRoot struct {
+	M *aliasMiddle `json:",inline"`
+}
+
+type aliasMiddle struct {
+	F *aliasFork `json:",inline"`
+}
+
+type aliasFork struct {
+	L *aliasLoop  `json:",inline"`
+	O *aliasOther `json:",inline"`
+}
+
+type aliasLoop struct {
+	B *aliasBack `json:",inline"`
+	Y int        `json:"y"`
+}
+
+type aliasOther struct {
+	B *aliasBack `json:",inline"`
+}
+
+type aliasBack struct {
+	L *aliasLoop `json:",inline"`
+	Z int        `json:"z"`
+}
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -186,8 +228,22 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		Value string                 `json:"value"`
 		Z     interface{}            `json:"z"`
 	}
+	// dupNode has two fields with the same name, given by different tags.
+	type dupNode struct {
+		A1 *dupNode `json:"a"`
+		A2 *dupNode `yaml:"a"`
+		X  int      `json:"x"`
+	}
+	// fieldAndSlice leads to the same prefix through the field L_0, and through the first element of the field L.
+	type fieldAndSlice struct {
+		L0 *fieldAndSlice   `json:"l_0"`
+		L  []*fieldAndSlice `json:"l"`
+		Z  interface{}      `json:"z"`
+	}
 	// selfPointer can only point to itself.
 	type selfPointer *selfPointer
+	// selfSlice can only contain itself.
+	type selfSlice []selfSlice
 
 	testSuites := []struct {
 		title  string
@@ -209,6 +265,23 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				"REC_NEXT_VALUE": "b",
 			},
 			result: &node{Value: "a", Next: &node{Value: "b"}},
+		},
+		{
+			title:  "variable named after a pointer to the same type",
+			config: &node{},
+			env: map[string]string{
+				// a struct only reads the variables starting with its prefix followed by an underscore.
+				"REC_NEXT": "a",
+			},
+			result: &node{},
+		},
+		{
+			title:  "variable containing the prefix of a pointer to the same type",
+			config: &node{},
+			env: map[string]string{
+				"XREC_NEXT_VALUE": "a",
+			},
+			result: &node{},
 		},
 		{
 			title: "map of a type pointing to itself",
@@ -323,7 +396,18 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				// it can be the field X of the field A of the field A, or the field X of the field A_A.
 				"REC_A_A_X": "1",
 			},
-			err: "the environment variables starting with REC_A_A can be read through several fields of lamenv.concatNode: 'a.a' and 'a_a'",
+			err: "the environment variables starting with REC_A_A can be read through several fields of lamenv.concatNode: 'A.A' and 'AA'",
+		},
+		{
+			title: "several fields leading to the same prefix in a nested value",
+			config: &struct {
+				C *concatNode `json:"c"`
+			}{},
+			env: map[string]string{
+				"REC_C_A_A_X": "1",
+			},
+			// the fields are given from the outermost value of the type.
+			err: "the environment variables starting with REC_C_A_A can be read through several fields of lamenv.concatNode: 'A.A' and 'AA'",
 		},
 		{
 			title:  "several fields leading to the same prefix after crossing the cycle many times",
@@ -333,7 +417,46 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			},
 			err: "the environment variables starting with REC_" + strings.Repeat("A_", 59) + "A " +
 				"can be read through several fields of lamenv.concatNode: " +
-				"'" + strings.Repeat("a.", 59) + "a' and '" + strings.Repeat("a.", 58) + "a_a'",
+				"'" + strings.Repeat("A.", 59) + "A' and '" + strings.Repeat("A.", 58) + "AA'",
+		},
+		{
+			title:  "fields with the same name",
+			config: &dupNode{},
+			env: map[string]string{
+				"REC_A_X": "1",
+			},
+			err: "the environment variables starting with REC_A can be read through several fields of lamenv.dupNode: 'A1' and 'A2'",
+		},
+		{
+			title:  "fields with the same name after crossing the cycle many times",
+			config: &dupNode{},
+			env: map[string]string{
+				// Before the fix, the prefixes were decoded through both fields, so 2^40 times for the last one.
+				"REC_" + strings.Repeat("A_", 40) + "X": "1",
+			},
+			err: "the environment variables starting with REC_" + strings.Repeat("A_", 39) + "A " +
+				"can be read through several fields of lamenv.dupNode: " +
+				"'" + strings.Repeat("A1.", 39) + "A1' and '" + strings.Repeat("A1.", 39) + "A2'",
+		},
+		{
+			title:  "inlined field with the same name as another field",
+			config: &shadowingNode{},
+			env: map[string]string{
+				"REC_PARENT_NAME": "a",
+			},
+			err: "the environment variables starting with REC_PARENT can be read through several fields of lamenv.shadowingNode: " +
+				"'ShadowedParent.Parent' and 'Parent'",
+		},
+		{
+			title:  "inlined field with the same name as another field after crossing the cycle many times",
+			config: &shadowingNode{},
+			env: map[string]string{
+				"REC_" + strings.Repeat("PARENT_", 40) + "NAME": "a",
+			},
+			err: "the environment variables starting with REC_" + strings.Repeat("PARENT_", 39) + "PARENT " +
+				"can be read through several fields of lamenv.shadowingNode: " +
+				"'" + strings.Repeat("ShadowedParent.Parent.", 39) + "ShadowedParent.Parent' and " +
+				"'" + strings.Repeat("ShadowedParent.Parent.", 39) + "Parent'",
 		},
 		{
 			title:  "several fields leading to the same prefix without reading any variable",
@@ -401,9 +524,11 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			config: &mapNode{},
 			env: map[string]string{
 				"REC_M_K_VALUE": "v",
-				// it can only be the field Z of the key "k", but nothing is read for a field of type interface{}.
-				// So when it comes after REC_M_K_VALUE, the key "k" is decoded a second time.
+				// They can only be the field Z of the key "k", but nothing is read for a field of type interface{}.
+				// So if the key "k" is decoded for each variable, it is decoded again after REC_M_K_VALUE was read,
+				// whatever the order of the variables.
 				"REC_M_K_Z_X": "1",
+				"REC_M_K_Z_Y": "1",
 			},
 			result: &mapNode{M: map[string]mapNode{"k": {Value: "v", M: map[string]mapNode{}}}},
 		},
@@ -412,15 +537,79 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			config: &mapAndField{},
 			env: map[string]string{
 				"REC_M_K_VALUE": "v",
-				// when it comes after REC_M_K_VALUE, the key "k" is decoded a second time without reading anything new.
+				// If the key "k" is decoded for each variable, it is decoded again after REC_M_K_VALUE was read,
+				// without reading anything new.
 				"REC_M_K_Z_X": "1",
+				"REC_M_K_Z_Y": "1",
 			},
-			err: "the environment variables starting with REC_M_K can be read through several fields of lamenv.mapAndField: 'm.k' and 'm_k'",
+			err: "the environment variables starting with REC_M_K can be read through several fields of lamenv.mapAndField: 'M' and 'MK'",
+		},
+		{
+			title:  "field and slice leading to the same prefix",
+			config: &fieldAndSlice{},
+			env: map[string]string{
+				// nothing is read for a field of type interface{}.
+				"REC_L_0_Z_Q": "1",
+			},
+			// the prefix REC_L_0 is decoded through the field L_0. So, like a missing index, it ends the slice L.
+			result: &fieldAndSlice{L0: &fieldAndSlice{}},
 		},
 		{
 			title:  "pointer to itself",
 			config: new(selfPointer),
 			result: new(selfPointer),
+		},
+		{
+			title: "map of a pointer to itself without any environment variable",
+			config: &struct {
+				M map[string]selfPointer `json:"m"`
+			}{},
+			result: &struct {
+				M map[string]selfPointer `json:"m"`
+			}{
+				M: map[string]selfPointer{},
+			},
+		},
+		{
+			title: "map of a pointer to itself",
+			config: &struct {
+				M map[string]selfPointer `json:"m"`
+			}{},
+			env: map[string]string{
+				// only one pointer is followed, so the variable is read like a leaf.
+				"REC_M_K": "1",
+			},
+			result: &struct {
+				M map[string]selfPointer `json:"m"`
+			}{
+				M: map[string]selfPointer{"k": new(selfPointer)},
+			},
+		},
+		{
+			title: "map of a slice of itself",
+			config: &struct {
+				M map[string]selfSlice `json:"m"`
+			}{},
+			env: map[string]string{
+				// no variable can be decoded into a selfSlice, so no key is found.
+				"REC_M_K_0": "1",
+			},
+			result: &struct {
+				M map[string]selfSlice `json:"m"`
+			}{
+				M: map[string]selfSlice{},
+			},
+		},
+		{
+			title: "map of types inlined into each other through several fields",
+			config: &struct {
+				M map[string]aliasRoot `json:"m"`
+			}{},
+			env: map[string]string{
+				// the field Y of aliasLoop can be read through the fields L and O.B.L of aliasFork.
+				"REC_M_K_Y": "1",
+			},
+			err: "too many possibilities available when choosing the key 'K'",
 		},
 	}
 	for _, test := range testSuites {
