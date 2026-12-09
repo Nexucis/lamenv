@@ -1134,6 +1134,71 @@ func TestMarshal(t *testing.T) {
 	}
 }
 
+func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+		Y int `json:"y"`
+	}
+	type value struct {
+		X int   `json:"x"`
+		B inner `json:"b"`
+	}
+	// DET_A_B_X alone is ambiguous: it can be the field X of the key "a_b" or the field B.X of the key "a".
+	testSuites := []struct {
+		title  string
+		env    map[string]string
+		result map[string]value
+		err    string
+	}{
+		{
+			title: "resolved by a variable of a parent field",
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+			},
+			result: map[string]value{"a": {X: 1, B: inner{X: 2}}},
+		},
+		{
+			title: "resolved by a variable of a sibling field",
+			env: map[string]string{
+				"DET_A_B_X": "1",
+				"DET_A_B_Y": "2",
+			},
+			result: map[string]value{"a": {B: inner{X: 1, Y: 2}}},
+		},
+		{
+			title: "not resolved",
+			env: map[string]string{
+				"DET_A_B_X": "1",
+				"DET_C_B_X": "2",
+			},
+			err: "too many possibilities available when choosing the key 'A'",
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			// The environment variables are stored in a map, which is iterated in a random order.
+			// Decoding several times makes sure the result doesn't depend on this order.
+			for i := 0; i < 50; i++ {
+				config := map[string]value{}
+				err := Unmarshal(&config, []string{"DET"})
+				if test.err != "" {
+					if !assert.EqualError(t, err, test.err) {
+						return
+					}
+					continue
+				}
+				if !assert.NoError(t, err) || !assert.Equal(t, test.result, config) {
+					return
+				}
+			}
+		})
+	}
+}
+
 func TestLamenv_AddTagSupport(t *testing.T) {
 	lam := New()
 	lam.AddTagSupport("env")

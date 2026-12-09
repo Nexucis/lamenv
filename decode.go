@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -260,20 +261,37 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	// Let's create first the struct that would represent what is behind the value of the map
 	parser := newRing(valueType, l.tagSupports)
 
-	// then foreach environment variable:
+	// then foreach environment variable starting with the prefix parts:
 	// 1. Remove the prefix parts
 	// 2. Pass the remaining parts to the parser that would return the prefix to be used.
+	// The variables are sorted, so the result doesn't depend on the random iteration order of the map l.env.
+	variablePrefix := buildEnvVariable(parts) + "_"
+	var variables []string
 	for e := range l.env {
-		variable := buildEnvVariable(parts)
-		trimEnv := strings.TrimPrefix(e, variable+"_")
-		if trimEnv == e {
-			// TrimPrefix didn't remove anything, so that means, the environment variable doesn't start with the prefix parts
+		if strings.HasPrefix(e, variablePrefix) {
+			variables = append(variables, e)
+		}
+	}
+	sort.Strings(variables)
+	// unresolved contains the variables for which the parser failed (usually because several keys are possible),
+	// associated to the error returned by the parser.
+	type unresolvedVariable struct {
+		name string
+		err  error
+	}
+	var unresolved []unresolvedVariable
+	for _, e := range variables {
+		if _, ok := l.env[e]; !ok {
+			// the variable has already been used to decode the key found with another variable
 			continue
 		}
-		futureParts := strings.Split(trimEnv, "_")
+		futureParts := strings.Split(strings.TrimPrefix(e, variablePrefix), "_")
 		prefix, err := guessPrefix(futureParts, parser)
 		if err != nil {
-			return err
+			// The variable can still be used to decode the key found with another variable.
+			// So it's only an error if the variable remains unused once every other variable is decoded.
+			unresolved = append(unresolved, unresolvedVariable{name: e, err: err})
+			continue
 		}
 		if len(prefix) == 0 {
 			// no prefix find, let's move to the next environment
@@ -287,6 +305,11 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
 		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		valMap.SetMapIndex(key, value)
+	}
+	for _, u := range unresolved {
+		if _, ok := l.env[u.name]; ok {
+			return u.err
+		}
 	}
 	// Set the built up map to the value
 	v.Set(valMap)
