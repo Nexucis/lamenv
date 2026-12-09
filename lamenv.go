@@ -57,12 +57,16 @@ type Marshaler interface {
 // It's usually because when using a map, the method has to guess which key to use to unmarshal the environment variable.
 // And sometimes, it's possible there are several keys found.
 // It doesn't fail when the ambiguous variable is read to unmarshal a key found through other environment variables.
-// It fails if the same environment variable is read to unmarshal several keys. For a map in the value of a key,
-// this is only detected when this key is decoded first, and when the other key doesn't read the variable through a map
-// too, since such a map only looks at the variables not read yet. The keys are decoded in the order of the environment
-// variables finding them, sorted by name like sort.Strings does (digits, then uppercase letters, then underscores).
-// A type implementing Unmarshaler reads the environment itself, so the variables it reads are not known:
-// reading one of them to unmarshal several keys doesn't fail, and an ambiguous one fails even if a key reads it.
+// The keys are decoded in the order of their names, sorted like sort.Strings does, so a key is decoded before the keys
+// whose names start with its name. A key found only through variables already read to unmarshal another key is not
+// decoded: like an ambiguous variable, such a variable belongs to the key reading it.
+// It fails if the same environment variable is read to unmarshal several keys, unless the key decoded after reads it
+// through a map in its value, since such a map only looks at the variables not read yet.
+// A type implementing Unmarshaler that reads the environment itself, with os.Getenv for example, reads variables
+// that are not known: reading one of them to unmarshal several keys doesn't fail, and an ambiguous one fails even if
+// a key reads it. The variables it reads with the method Unmarshal of the same Lamenv are known, like the others.
+// Only the variables named after a key, or starting with its name followed by an underscore, count for this key,
+// so a variable read for every key, like a section they share, doesn't fail.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1

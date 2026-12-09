@@ -71,16 +71,18 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		if err := l.decodeStruct(v, parts); err != nil {
 			return err
 		}
-	case reflect.Interface, reflect.Array, reflect.Chan, reflect.Func, reflect.UnsafePointer,
-		reflect.Uintptr, reflect.Complex64, reflect.Complex128:
-		// The method decodeNative doesn't decode these kinds, so the variable named after the parts is not read.
-		// It can then be read to decode another key of a map.
-	default:
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
 		if variable, input, exist := lookupEnv(parts); exist {
 			l.consume(variable)
 			return l.decodeNative(v, input)
 		}
 	}
+	// The method decodeNative doesn't decode the other kinds, like an interface, an array, or a pointer pointed to
+	// by another one, since only one pointer is followed. So the variable named after the parts is not read:
+	// it can then be read to decode another key of a map.
 	return nil
 }
 
@@ -282,16 +284,10 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		err  error
 	}
 	var unresolved []unresolvedVariable
-	// readBy contains the variables read to decode the keys, associated to the key reading them.
-	readBy := make(map[string]string)
-	// decoded contains the keys already decoded. Decoding a key again would read the same variables,
-	// except the ones a nested map already read, so the value would lose them.
-	decoded := make(map[string]bool)
+	// keyVariables contains the variables finding each key.
+	keyVariables := make(map[string][]string)
+	var keys []string
 	for _, e := range variables {
-		if _, ok := l.env[e]; !ok {
-			// the variable has already been used to decode the key found with another variable
-			continue
-		}
 		futureParts := strings.Split(strings.TrimPrefix(e, variablePrefix), "_")
 		prefix, err := guessPrefix(futureParts, parser)
 		if err != nil {
@@ -305,12 +301,24 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			continue
 		}
 		keyString := strings.ToLower(prefix)
-		if decoded[keyString] {
-			// The variable wasn't consumed when the key was decoded (a type implementing Unmarshaler can still have read it).
-			// Decoding the key again wouldn't consume it either, and a nested map would lose what it read.
+		if _, ok := keyVariables[keyString]; !ok {
+			keys = append(keys, keyString)
+		}
+		keyVariables[keyString] = append(keyVariables[keyString], e)
+	}
+	// The keys are decoded in the order of their names, so a key is decoded before the ones whose name starts with it.
+	sort.Strings(keys)
+	// readBy contains the variables read to decode the keys, associated to the key reading them.
+	readBy := make(map[string]string)
+	for _, keyString := range keys {
+		if !l.hasUnread(keyVariables[keyString]) {
+			// Every variable finding the key has been read to decode a key before. Like an ambiguous variable,
+			// such a variable belongs to the key reading it, which happens when the parser and the decoder see a field
+			// differently, like a struct implementing encoding.TextUnmarshaler: the parser sees its fields,
+			// while the decoder reads the variable named after it.
 			continue
 		}
-		decoded[keyString] = true
+		keyVariable := buildEnvVariable(append(parts, keyString))
 		value := reflect.Indirect(reflect.New(valueType))
 		read, err := l.decodeMapValue(value, append(parts, keyString))
 		if err != nil {
@@ -318,10 +326,14 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		}
 		// A variable read to decode several keys would end up in each of them, while it can only belong to one.
 		for _, variable := range read {
+			if variable != keyVariable && !strings.HasPrefix(variable, keyVariable+"_") {
+				// It isn't a variable of the key, like a section shared by every key,
+				// read by a type implementing Unmarshaler with the same Lamenv.
+				continue
+			}
 			if other, ok := readBy[variable]; ok && other != keyString {
-				keys := []string{other, keyString}
-				sort.Strings(keys)
-				return fmt.Errorf("the variable %s is read by several keys: '%s', '%s'", variable, keys[0], keys[1])
+				// The keys are sorted, so the other key comes first.
+				return fmt.Errorf("the variable %s is read by several keys: '%s', '%s'", variable, other, keyString)
 			}
 			readBy[variable] = keyString
 		}
@@ -348,6 +360,16 @@ func (l *Lamenv) decodeMapValue(value reflect.Value, parts []string) ([]string, 
 	defer func() { l.keyReads = l.keyReads[:depth] }()
 	err := l.decode(value, parts)
 	return l.keyReads[depth], err
+}
+
+// hasUnread returns true if one of the environment variables is not read yet.
+func (l *Lamenv) hasUnread(variables []string) bool {
+	for _, variable := range variables {
+		if _, ok := l.env[variable]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // consume removes the environment variable from the ones left to decode,
