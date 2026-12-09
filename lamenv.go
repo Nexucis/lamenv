@@ -47,15 +47,20 @@ type Marshaler interface {
 // The parts can be used to inject a prefix of the environment variable
 //
 // For a self-referencing type (like a linked list or a tree), a nested value of the same type
-// is only initialized when at least one environment variable starts with its prefix followed by an underscore.
+// is only decoded when an environment variable can be read into it: a variable starting with its prefix
+// followed by an underscore, or the variable named after its prefix when an inline (or squash) field reads it,
+// like a field implementing encoding.TextUnmarshaler. A value that isn't decoded is left nil when it's a pointer,
+// and ends the slice like a missing index when it's an element of a slice.
 // When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
-// the prefix is only decoded through the first one. If one of the others is an element of a slice,
-// it ends the slice like a missing index.
-// If an environment variable is read through the first field, Unmarshal returns an error,
-// since the variable can be read through the other fields too. This check has limits: no error is returned
-// when the variable was already read through another field, when it is read by a type implementing Unmarshaler
-// or by a struct inlining the type, or when a map comes after the field reading it,
-// since a map only looks at the variables not read yet.
+// the prefix is only decoded through the first one.
+// If an environment variable is read through the first field, Unmarshal returns an error naming the Go fields,
+// like 'A.A' and 'AA', since the variable can be read through the other fields too. This check has limits:
+// no error is returned when the variable was already read through another field,
+// when it is read by a type implementing Unmarshaler or by a struct inlining the type,
+// or when a map comes after the field reading it, since a map only looks at the variables not read yet.
+// These prefixes are only compared within one value of the type, including the values of the type nested in it:
+// if the fields "a" and "a_a" of another struct both hold a value of the type,
+// A_A is decoded through "a.a" and through "a_a", without error.
 //
 // Struct fields are only unmarshalled if they are exported (have an
 // upper case first letter), and are unmarshalled using the field name

@@ -234,7 +234,8 @@ func (l *Lamenv) fieldPath(d *structDecoding) string {
 // because t is a struct (or a pointer to a struct) already being decoded higher in the tree.
 // It prevents an infinite recursion on a self-referencing type, like a linked list or a tree.
 // Decoding such a type again is only useful when it consumes at least one more part (i.e. it is not inlined into itself)
-// and when at least one environment variable starts with the given parts followed by an underscore.
+// and when an environment variable can be read into it: a variable starting with the given parts followed by an underscore,
+// or the variable named after the parts when an inline field reads it (see the method readsOwnVariable).
 //
 // Several fields can lead to the same parts, like the fields "a.a" and "a_a" both leading to A_A,
 // or two Go fields with the same name. They are told apart by the path of their Go fields.
@@ -249,9 +250,15 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if len(parts) <= d.depth || !containsPrefix(parts) {
-		// a struct only reads the environment variables starting with its prefix followed by an underscore.
+	if len(parts) <= d.depth {
 		return true, nil
+	}
+	if !containsPrefix(parts) {
+		// a struct reads the environment variables starting with its prefix followed by an underscore,
+		// and only reads the variable named after its prefix through an inline field.
+		if _, _, exist := lookupEnv(parts); !exist || !l.readsOwnVariable(t, nil) {
+			return true, nil
+		}
 	}
 	prefix := buildEnvVariable(parts)
 	previous, ok := d.decoded[prefix]
@@ -267,6 +274,53 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 		return true, fmt.Errorf("the environment variables starting with %s can be read through several fields of %s: '%s' and '%s'", prefix, t, previous.fields, fields)
 	}
 	return true, nil
+}
+
+// readsOwnVariable returns true if a value of the struct type t reads the environment variable named after its parts.
+// It reads it through its inline (or squash) fields, which the method decodeStruct decodes with the same parts:
+// a field implementing Unmarshaler or encoding.TextUnmarshaler, a field holding a value decoded by the method decodeNative,
+// or a struct reading this variable through its own inline fields.
+// seen contains the struct types already looked at, so that a struct inlined into itself is looked at once.
+func (l *Lamenv) readsOwnVariable(t reflect.Type, seen []reflect.Type) bool {
+	if containsType(seen, t) {
+		return false
+	}
+	// the full slice expression makes append copy the slice, which is shared with the caller.
+	seen = append(seen[:len(seen):len(seen)], t)
+	unmarshaler := reflect.TypeOf((*Unmarshaler)(nil)).Elem()
+	textUnmarshaler := reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if len(field.PkgPath) > 0 {
+			// like in the method decodeStruct, a field not exported is not decoded.
+			continue
+		}
+		tags, ok := l.lookupTag(field.Tag)
+		if !ok || tags[0] == "-" || (!containStr(tags[1:], squash) && !containStr(tags[1:], inline)) {
+			continue
+		}
+		fieldType := field.Type
+		if fieldType.Kind() == reflect.Pointer {
+			// like the method decode, only one pointer is followed.
+			fieldType = fieldType.Elem()
+		}
+		ptr := reflect.PointerTo(fieldType)
+		if ptr.Implements(unmarshaler) || ptr.Implements(textUnmarshaler) {
+			return true
+		}
+		switch fieldType.Kind() {
+		case reflect.Struct:
+			if l.readsOwnVariable(fieldType, seen) {
+				return true
+			}
+		case reflect.String, reflect.Bool,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64:
+			return true
+		}
+	}
+	return false
 }
 
 // enterStruct records that the struct type t is being decoded with the given parts.

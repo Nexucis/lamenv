@@ -169,6 +169,26 @@ type aliasBack struct {
 	Z int        `json:"z"`
 }
 
+// nodeName implements encoding.TextUnmarshaler. Inlined into a struct, it reads the variable named after the struct.
+type nodeName struct {
+	Value string
+}
+
+func (n *nodeName) UnmarshalText(text []byte) error {
+	n.Value = string(text)
+	return nil
+}
+
+// nodeLabel implements Unmarshaler. Inlined into a struct, it reads the variable named after the struct.
+type nodeLabel struct {
+	Value string
+}
+
+func (n *nodeLabel) UnmarshalEnv(parts []string) error {
+	n.Value = os.Getenv(buildEnvVariable(parts))
+	return nil
+}
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -244,6 +264,49 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	type selfPointer *selfPointer
 	// selfSlice can only contain itself.
 	type selfSlice []selfSlice
+	// selfPointerSlice can only contain pointers to itself.
+	type selfPointerSlice []*selfPointerSlice
+	// namedTree reads the variable named after it through its inline field Name.
+	type namedTree struct {
+		Name     nodeName    `json:"name,inline"`
+		Children []namedTree `json:"children"`
+	}
+	// namedPerson reads the variable named after it through its inline field Name.
+	type namedPerson struct {
+		Name   nodeName     `json:"name,inline"`
+		Parent *namedPerson `json:"parent"`
+	}
+	// labeledPerson reads the variable named after it through its inline field Label, implementing Unmarshaler.
+	type labeledPerson struct {
+		Label  nodeLabel      `json:"label,inline"`
+		Parent *labeledPerson `json:"parent"`
+	}
+	// valuedPerson reads the variable named after it through its inline field Value, holding a single value.
+	type valuedPerson struct {
+		Value  string        `json:"value,inline"`
+		Parent *valuedPerson `json:"parent"`
+	}
+	// basedPerson reads the variable named after it through the inline field Name of its inline field Base.
+	type namedBase struct {
+		Name nodeName `json:"name,inline"`
+	}
+	type basedPerson struct {
+		Base   *namedBase   `json:"base,inline"`
+		Parent *basedPerson `json:"parent"`
+	}
+	// hiddenPerson has inline fields that would read the variable named after it, but they are not decoded:
+	// namedBase isn't exported, Ignored is ignored, and nothing is decoded into a field of type interface{}.
+	type hiddenPerson struct {
+		namedBase `mapstructure:",squash"`
+		Ignored   nodeName      `mapstructure:"-,squash"`
+		Any       interface{}   `json:"any,inline"`
+		Parent    *hiddenPerson `json:"parent"`
+	}
+	// InlineParent is inlined into itself.
+	type InlineParent struct {
+		*InlineParent `json:",inline"`
+		Parent        *InlineParent `json:"parent"`
+	}
 
 	testSuites := []struct {
 		title  string
@@ -270,10 +333,60 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			title:  "variable named after a pointer to the same type",
 			config: &node{},
 			env: map[string]string{
-				// a struct only reads the variables starting with its prefix followed by an underscore.
+				// node has no inline field, so it only reads the variables starting with its prefix followed by an underscore.
 				"REC_NEXT": "a",
 			},
 			result: &node{},
+		},
+		{
+			title:  "variable named after a pointer to the same type reading it through an inline field",
+			config: &namedPerson{},
+			env: map[string]string{
+				"REC":        "alice",
+				"REC_PARENT": "bob",
+			},
+			result: &namedPerson{Name: nodeName{Value: "alice"}, Parent: &namedPerson{Name: nodeName{Value: "bob"}}},
+		},
+		{
+			title:  "variable named after a pointer to the same type reading it through an inline Unmarshaler",
+			config: &labeledPerson{},
+			env: map[string]string{
+				"REC_PARENT": "bob",
+			},
+			result: &labeledPerson{Parent: &labeledPerson{Label: nodeLabel{Value: "bob"}}},
+		},
+		{
+			title:  "variable named after a pointer to the same type reading it through an inline single value",
+			config: &valuedPerson{},
+			env: map[string]string{
+				"REC_PARENT": "bob",
+			},
+			result: &valuedPerson{Parent: &valuedPerson{Value: "bob"}},
+		},
+		{
+			title:  "variable named after a pointer to the same type reading it through an inline struct",
+			config: &basedPerson{},
+			env: map[string]string{
+				"REC_PARENT": "bob",
+			},
+			result: &basedPerson{Base: &namedBase{}, Parent: &basedPerson{Base: &namedBase{Name: nodeName{Value: "bob"}}}},
+		},
+		{
+			title:  "variable named after a pointer to the same type with inline fields not reading it",
+			config: &hiddenPerson{},
+			env: map[string]string{
+				"REC_PARENT": "bob",
+			},
+			result: &hiddenPerson{},
+		},
+		{
+			title:  "variable named after a pointer to a type inlined into itself",
+			config: &InlineParent{},
+			env: map[string]string{
+				// looking for an inline field reading the variable stops on the type inlined into itself.
+				"REC_PARENT": "bob",
+			},
+			result: &InlineParent{},
 		},
 		{
 			title:  "variable containing the prefix of a pointer to the same type",
@@ -357,6 +470,23 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				Children: []sliceNode{
 					{Value: "b", Children: []sliceNode{{Value: "c"}, {Value: "d"}}},
 					{Value: "e"},
+				},
+			},
+		},
+		{
+			title:  "slice of the same type reading the variables named after its elements",
+			config: &namedTree{},
+			env: map[string]string{
+				"REC":                       "root",
+				"REC_CHILDREN_0":            "alice",
+				"REC_CHILDREN_1":            "bob",
+				"REC_CHILDREN_1_CHILDREN_0": "carol",
+			},
+			result: &namedTree{
+				Name: nodeName{Value: "root"},
+				Children: []namedTree{
+					{Name: nodeName{Value: "alice"}},
+					{Name: nodeName{Value: "bob"}, Children: []namedTree{{Name: nodeName{Value: "carol"}}}},
 				},
 			},
 		},
@@ -601,6 +731,36 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			},
 		},
 		{
+			title: "map of a slice of pointers to itself",
+			config: &struct {
+				M map[string]selfPointerSlice `json:"m"`
+			}{},
+			env: map[string]string{
+				// no variable can be decoded into a selfPointerSlice, so no key is found.
+				"REC_M_K_0": "1",
+			},
+			result: &struct {
+				M map[string]selfPointerSlice `json:"m"`
+			}{
+				M: map[string]selfPointerSlice{},
+			},
+		},
+		{
+			title: "map of slices of a slice of itself",
+			config: &struct {
+				M map[string][]selfSlice `json:"m"`
+			}{},
+			env: map[string]string{
+				// the elements of the slices contain themselves, so no key is found.
+				"REC_M_K_0_0": "1",
+			},
+			result: &struct {
+				M map[string][]selfSlice `json:"m"`
+			}{
+				M: map[string][]selfSlice{},
+			},
+		},
+		{
 			title: "map of types inlined into each other through several fields",
 			config: &struct {
 				M map[string]aliasRoot `json:"m"`
@@ -627,6 +787,23 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			assert.Equal(t, test.result, test.config)
 		})
 	}
+}
+
+func TestUnmarshalRecursiveTypeAfterError(t *testing.T) {
+	type concatNode struct {
+		A  *concatNode `json:"a"`
+		AA *concatNode `json:"a_a"`
+		X  int         `json:"x"`
+	}
+	t.Setenv("ERR_A_A_X", "1")
+	t.Setenv("REC_A_X", "2")
+	l := New()
+	assert.EqualError(t, l.Unmarshal(&concatNode{}, []string{"ERR"}),
+		"the environment variables starting with ERR_A_A can be read through several fields of lamenv.concatNode: 'A.A' and 'AA'")
+	// the state of the decoding is restored after an error, so that the same Lamenv can decode the type again.
+	c := &concatNode{}
+	assert.NoError(t, l.Unmarshal(c, []string{"REC"}))
+	assert.Equal(t, &concatNode{A: &concatNode{X: 2}}, c)
 }
 
 func TestUnmarshal(t *testing.T) {

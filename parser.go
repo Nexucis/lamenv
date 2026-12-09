@@ -75,7 +75,7 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 	}
 	switch t.Kind() {
 	case reflect.Ptr:
-		if t.Elem().Kind() == reflect.Ptr {
+		if t.Elem().Kind() == reflect.Pointer {
 			// Like the method decode, only one pointer is followed: a pointer to a pointer is read like a leaf.
 			// It also stops the recursion on a pointer to itself, like "type P *P".
 			r.kind = leaf
@@ -159,7 +159,7 @@ func containsItself(t reflect.Type) bool {
 		if e == t {
 			return true
 		}
-		isPointer := e.Kind() == reflect.Ptr && e.Elem().Kind() != reflect.Ptr
+		isPointer := e.Kind() == reflect.Pointer && e.Elem().Kind() != reflect.Pointer
 		if !isPointer && e.Kind() != reflect.Slice && e.Kind() != reflect.Array {
 			return false
 		}
