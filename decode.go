@@ -238,23 +238,28 @@ var (
 
 // hasVariable returns false when no environment variable can be decoded into a value of the type t
 // named after the parts. It follows the way the method decode reads each type:
-//   - a native type, or a type implementing encoding.TextUnmarshaler, reads the variable named after the parts;
+//   - a string, a bool, an integer or a float, except a uintptr, or a type implementing encoding.TextUnmarshaler,
+//     reads the variable named after the parts;
 //   - a slice reads its elements from the index 0, and stops at the first missing one;
 //   - a type implementing Unmarshaler can read the variable named after the parts,
 //     or the ones starting with them followed by an underscore;
 //   - a struct or a map reads the variables starting with the parts followed by an underscore;
-//   - a struct also reads what its inline (or squash) fields read, since they are decoded with the same parts.
+//   - a struct also reads what its inline (or squash) fields read, since they are decoded with the same parts;
+//   - nothing is decoded into the other kinds, like an array, an interface or a complex.
 //
 // For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
 // hasVariable then returns true, while nothing is decoded into the value.
-// A pointer is considered like the type it points to, as it is the case in the method decode.
+// Like in the method decode, a pointer is tested for the interfaces, then considered like the type it points to:
+// only one pointer is followed. A named pointer type has no method, even when the type it points to has some.
 // checked contains the struct types whose inline fields are already checked, so that a struct inlined into itself
 // is checked once. It can be nil.
 func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
+	ptr := t
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	} else {
+		ptr = reflect.PointerTo(t)
 	}
-	ptr := reflect.PointerTo(t)
 	switch {
 	case ptr.Implements(unmarshalerType):
 		return contains(parts)
@@ -268,8 +273,16 @@ func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect
 	case t.Kind() == reflect.Struct:
 		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
 	}
-	_, _, exist := lookupEnv(parts)
-	return exist
+	switch t.Kind() {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		_, _, exist := lookupEnv(parts)
+		return exist
+	}
+	// The method decodeNative decodes no other kind, like an interface, an array, a complex or a pointer to a pointer.
+	return false
 }
 
 // inlineHasVariable returns true when an environment variable can be decoded into one of the inline (or squash) fields

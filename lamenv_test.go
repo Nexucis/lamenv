@@ -74,6 +74,22 @@ type proxyWithIgnoredInline struct {
 	URL        string    `json:"url"`
 }
 
+// proxyWithUndecodedInline has inline fields of kinds that decode doesn't decode, so they read no variable.
+type proxyWithUndecodedInline struct {
+	Any   interface{} `json:"any,inline"`
+	Array [2]int      `json:"array,inline"`
+	URL   string      `json:"url"`
+}
+
+// inlinedDatePointer has an inline pointer field reading the name of the struct.
+type inlinedDatePointer struct {
+	At *time.Time `json:"at,inline"`
+}
+
+// datePointer is a pointer to a type implementing encoding.TextUnmarshaler, but it has no method itself:
+// decode decodes the struct it points to from its fields.
+type datePointer *time.Time
+
 // selfInlined is inlined into itself.
 type selfInlined struct {
 	Self *selfInlined `json:"self,inline"`
@@ -1052,6 +1068,21 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "omitempty decodes a struct from the variable read by an inline pointer field",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date *inlinedDatePointer `json:"date,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_DATE": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date *inlinedDatePointer `json:"date,omitempty"`
+			}{
+				Date: &inlinedDatePointer{At: &date20260102},
+			},
+		},
+		{
 			title: "omitempty ignores a variable named after a struct when no decoded inline field reads it",
 			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
@@ -1063,6 +1094,130 @@ func TestUnmarshal(t *testing.T) {
 			result: &struct {
 				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
 			}{},
+		},
+		{
+			title: "omitempty decodes a value of every kind read from a single variable",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				String  string  `json:"string,omitempty"`
+				Bool    bool    `json:"bool,omitempty"`
+				Int     int     `json:"int,omitempty"`
+				Int8    int8    `json:"int8,omitempty"`
+				Int16   int16   `json:"int16,omitempty"`
+				Int32   int32   `json:"int32,omitempty"`
+				Int64   int64   `json:"int64,omitempty"`
+				Uint    uint    `json:"uint,omitempty"`
+				Uint8   uint8   `json:"uint8,omitempty"`
+				Uint16  uint16  `json:"uint16,omitempty"`
+				Uint32  uint32  `json:"uint32,omitempty"`
+				Uint64  uint64  `json:"uint64,omitempty"`
+				Float32 float32 `json:"float32,omitempty"`
+				Float64 float64 `json:"float64,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_STRING":  "a",
+				"PREFIX_MATCH_BOOL":    "true",
+				"PREFIX_MATCH_INT":     "-1",
+				"PREFIX_MATCH_INT8":    "-8",
+				"PREFIX_MATCH_INT16":   "-16",
+				"PREFIX_MATCH_INT32":   "-32",
+				"PREFIX_MATCH_INT64":   "-64",
+				"PREFIX_MATCH_UINT":    "1",
+				"PREFIX_MATCH_UINT8":   "8",
+				"PREFIX_MATCH_UINT16":  "16",
+				"PREFIX_MATCH_UINT32":  "32",
+				"PREFIX_MATCH_UINT64":  "64",
+				"PREFIX_MATCH_FLOAT32": "0.5",
+				"PREFIX_MATCH_FLOAT64": "0.25",
+			},
+			result: &struct {
+				String  string  `json:"string,omitempty"`
+				Bool    bool    `json:"bool,omitempty"`
+				Int     int     `json:"int,omitempty"`
+				Int8    int8    `json:"int8,omitempty"`
+				Int16   int16   `json:"int16,omitempty"`
+				Int32   int32   `json:"int32,omitempty"`
+				Int64   int64   `json:"int64,omitempty"`
+				Uint    uint    `json:"uint,omitempty"`
+				Uint8   uint8   `json:"uint8,omitempty"`
+				Uint16  uint16  `json:"uint16,omitempty"`
+				Uint32  uint32  `json:"uint32,omitempty"`
+				Uint64  uint64  `json:"uint64,omitempty"`
+				Float32 float32 `json:"float32,omitempty"`
+				Float64 float64 `json:"float64,omitempty"`
+			}{
+				String:  "a",
+				Bool:    true,
+				Int:     -1,
+				Int8:    -8,
+				Int16:   -16,
+				Int32:   -32,
+				Int64:   -64,
+				Uint:    1,
+				Uint8:   8,
+				Uint16:  16,
+				Uint32:  32,
+				Uint64:  64,
+				Float32: 0.5,
+				Float64: 0.25,
+			},
+		},
+		{
+			title: "omitempty ignores a variable named after a value of a kind that is not decoded",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Uintptr *uintptr                  `json:"uintptr,omitempty"`
+				Complex *complex128               `json:"complex,omitempty"`
+				Array   *[2]int                   `json:"array,omitempty"`
+				Any     *interface{}              `json:"any,omitempty"`
+				Pointer **int                     `json:"pointer,omitempty"`
+				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
+			}{},
+			// decode reads nothing into these kinds, nor into a pointer to a pointer, so the pointers are left nil.
+			env: map[string]string{
+				"PREFIX_MATCH_UINTPTR": "1",
+				"PREFIX_MATCH_COMPLEX": "1",
+				"PREFIX_MATCH_ARRAY":   "1",
+				"PREFIX_MATCH_ANY":     "1",
+				"PREFIX_MATCH_POINTER": "1",
+				"PREFIX_MATCH_PROXY":   "1",
+			},
+			result: &struct {
+				Uintptr *uintptr                  `json:"uintptr,omitempty"`
+				Complex *complex128               `json:"complex,omitempty"`
+				Array   *[2]int                   `json:"array,omitempty"`
+				Any     *interface{}              `json:"any,omitempty"`
+				Pointer **int                     `json:"pointer,omitempty"`
+				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a value of a named pointer type",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date datePointer `json:"date,omitempty"`
+			}{},
+			// decode doesn't decode the field from this variable, since datePointer doesn't implement encoding.TextUnmarshaler.
+			env: map[string]string{
+				"PREFIX_MATCH_DATE": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date datePointer `json:"date,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty doesn't apply to an inline field",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date *inlinedDate `json:"date,inline,omitempty"`
+			}{},
+			// an inline field is decoded with the name of its struct, whatever its options.
+			env: map[string]string{},
+			result: &struct {
+				Date *inlinedDate `json:"date,inline,omitempty"`
+			}{
+				Date: &inlinedDate{},
+			},
 		},
 		{
 			title: "omitempty ignores a struct inlined into itself",
