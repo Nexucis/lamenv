@@ -1206,3 +1206,43 @@ func TestLamenv_UnmarshalFromUnmarshaler(t *testing.T) {
 	// so the map doesn't see REENTRANT_M_A_X, read by the field m_a before.
 	assert.Empty(t, v.M)
 }
+
+func TestLamenv_UnmarshalFromUnmarshalerKeepsItsReads(t *testing.T) {
+	type value struct {
+		R reentrantField `json:"m_b"`
+		M map[string]int `json:"m"`
+	}
+	t.Setenv("REENTRANT_M_A_X", "1")
+	t.Setenv("REENTRANT_M_B_VALUE", "2")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	assert.Equal(t, "2", v.R.N.Value)
+	// The variable read by the call made by reentrantField is read for the call in progress too,
+	// so the map doesn't read REENTRANT_M_B_VALUE again for a key b_value.
+	assert.Equal(t, map[string]int{"a_x": 1}, v.M)
+}
+
+// panicField implements Unmarshaler by panicking.
+type panicField struct{}
+
+func (p *panicField) UnmarshalEnv([]string) error {
+	panic("unmarshal panic")
+}
+
+func TestLamenv_UnmarshalAfterPanic(t *testing.T) {
+	t.Setenv("PANIC_M_K", "1")
+	l := New()
+	assert.Panics(t, func() {
+		var v struct {
+			M map[string]int `json:"m"`
+			P panicField     `json:"p"`
+		}
+		_ = l.Unmarshal(&v, []string{"PANIC"})
+	})
+	// The panic ended the call after the map read PANIC_M_K,
+	// so the next call starts again with every variable as not read.
+	m := map[string]int{}
+	assert.NoError(t, l.Unmarshal(&m, []string{"PANIC", "M"}))
+	assert.Equal(t, map[string]int{"k": 1}, m)
+}

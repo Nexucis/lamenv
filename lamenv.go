@@ -105,6 +105,9 @@ func Marshal(object interface{}, parts []string) error {
 }
 
 // Lamenv is the exported struct of the package that can be used to fine-tune the way to unmarshall the different struct.
+// A Lamenv can be used for several calls, one after the other, but not by several goroutines at the same time,
+// since the method Unmarshal keeps the state of the call in progress in it.
+// The function Unmarshal of the package uses a new Lamenv for each call, so several goroutines can call it.
 type Lamenv struct {
 	// unmarshalling is the number of calls to the method Unmarshal in progress.
 	// It is more than one when a type implementing Unmarshaler calls the method Unmarshal of the same Lamenv.
@@ -117,6 +120,7 @@ type Lamenv struct {
 	// The value is not important, since once the variable would be used, then the key will be removed
 	// It will be useful when a map is involved in order to not parse every possible variable
 	// but only the one that are still not used.
+	// A call to the method Unmarshal builds it when it starts, from the environment variables set at that time.
 	env map[string]bool
 }
 
@@ -132,6 +136,9 @@ func New() *Lamenv {
 
 // Unmarshal reads the object to guess and find the appropriate environment variable to use for the decoding.
 // Once the environment variable matching the field looked is found, it will unmarshall the value and the set the field with it.
+// Each call starts with every environment variable set at that time as not read, whatever an earlier call read.
+// A call made during the decoding, by a type implementing Unmarshaler with the same Lamenv, goes on with
+// the call in progress: the variables read before it, or by it, are not read again by a map.
 func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
 	if l.unmarshalling == 0 {
 		// Each call starts with every environment variable as not read, whatever an earlier call read.
