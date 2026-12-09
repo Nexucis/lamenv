@@ -58,8 +58,11 @@ type Marshaler interface {
 // And sometimes, it's possible there are several keys found.
 // It doesn't fail when the ambiguous variable is read to unmarshal a key found through other environment variables.
 // It fails if the same environment variable is read to unmarshal several keys. For a map in the value of a key,
-// this is only detected when this key is decoded first, since such a map only looks at the variables not read yet.
-// The keys are decoded in the alphabetical order of the environment variables finding them.
+// this is only detected when this key is decoded first, and when the other key doesn't read the variable through a map
+// too, since such a map only looks at the variables not read yet. The keys are decoded in the order of the environment
+// variables finding them, sorted by name like sort.Strings does (digits, then uppercase letters, then underscores).
+// A type implementing Unmarshaler reads the environment itself, so the variables it reads are not known:
+// reading one of them to unmarshal several keys doesn't fail, and an ambiguous one fails even if a key reads it.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1

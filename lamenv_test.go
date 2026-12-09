@@ -1216,6 +1216,19 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		X int   `json:"x"`
 		Y int   `json:"y"`
 	}
+	type iOnly struct {
+		I int `json:"i"`
+	}
+	type withInterface struct {
+		I interface{} `json:"i"`
+		B iOnly       `json:"b"`
+	}
+	// DET_A_B_S alone is ambiguous for this type: it can be the field b_s of the key "a", or the field s of the key "a_b".
+	type withSecretAndField struct {
+		S  secretString `json:"s"`
+		BS int          `json:"b_s"`
+		X  int          `json:"x"`
+	}
 	testSuites := []struct {
 		title string
 		// config returns a new map to decode the environment variables into.
@@ -1379,6 +1392,46 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				"k":     {Y: 1},
 				"k_l_1": {Y: 5, X: 11},
 			},
+		},
+		{
+			title:  "not read by a field that isn't decoded",
+			config: func() interface{} { return &map[string]withInterface{} },
+			env: map[string]string{
+				// it can only be the field B.I of the key "a", since the interface I is not decoded.
+				// The key "a_b" doesn't read it, so it doesn't hide the key "a".
+				"DET_A_B_I":   "1",
+				"DET_A_B_B_I": "2",
+			},
+			result: &map[string]withInterface{
+				"a":   {B: iOnly{I: 1}},
+				"a_b": {B: iOnly{I: 2}},
+			},
+		},
+		{
+			title:  "read by several keys when one is an Unmarshaler",
+			config: func() interface{} { return &map[string]withSecretAndField{} },
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+				// An Unmarshaler reads the environment itself: the key "a_b" reads it without the map knowing.
+				// So the key "a" reads it too, without an error.
+				"DET_A_B_S": "7",
+			},
+			result: &map[string]withSecretAndField{
+				"a":   {BS: 7, X: 1},
+				"a_b": {S: "7", X: 2},
+			},
+		},
+		{
+			title:  "read by an Unmarshaler only",
+			config: func() interface{} { return &map[string]withSecretAndField{} },
+			env: map[string]string{
+				"DET_A_B_X": "2",
+				// The Unmarshaler of the key "a_b" reads it without the map knowing,
+				// so it is still ambiguous once the key "a_b" is decoded.
+				"DET_A_B_S": "7",
+			},
+			err: "too many possibilities available when choosing the key 'A'",
 		},
 	}
 	for _, test := range testSuites {

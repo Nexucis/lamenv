@@ -71,6 +71,10 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		if err := l.decodeStruct(v, parts); err != nil {
 			return err
 		}
+	case reflect.Interface, reflect.Array, reflect.Chan, reflect.Func, reflect.UnsafePointer,
+		reflect.Uintptr, reflect.Complex64, reflect.Complex128:
+		// The method decodeNative doesn't decode these kinds, so the variable named after the parts is not read.
+		// It can then be read to decode another key of a map.
 	default:
 		if variable, input, exist := lookupEnv(parts); exist {
 			l.consume(variable)
@@ -302,7 +306,8 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		}
 		keyString := strings.ToLower(prefix)
 		if decoded[keyString] {
-			// the key didn't read the variable when it was decoded, so it can't be decoded into it.
+			// The variable wasn't consumed when the key was decoded (a type implementing Unmarshaler can still have read it).
+			// Decoding the key again wouldn't consume it either, and a nested map would lose what it read.
 			continue
 		}
 		decoded[keyString] = true
@@ -326,7 +331,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	}
 	for _, u := range unresolved {
 		if _, ok := l.env[u.name]; ok {
-			// no key it can belong to has been found through another variable
+			// no key found through another variable consumed it (a type implementing Unmarshaler can still have read it).
 			return u.err
 		}
 	}
