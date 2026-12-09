@@ -28,14 +28,46 @@ func newRing(t reflect.Type, tag []string) *ring {
 	root := &ring{
 		kind: root,
 	}
-	root.buildRing(t, tag)
+	b := &ringBuilder{
+		tag:  tag,
+		path: make(map[reflect.Type]structOnPath),
+	}
+	b.build(root, t, 0)
+	// A ring referencing a struct type already built higher in the tree shares the children of the ring built for this type.
+	// It can only be done once the tree is complete, otherwise the children would be partial.
+	for _, c := range b.cycles {
+		c.from.children = c.to.children
+	}
 	return root
 }
 
-func (r *ring) buildRing(t reflect.Type, tag []string) {
+// ringBuilder builds the ring representing a type.
+type ringBuilder struct {
+	tag []string
+	// path contains the struct types being built between the root and the current ring.
+	// It is used to detect a self-referencing type, which would otherwise lead to an infinite recursion.
+	path map[reflect.Type]structOnPath
+	// cycles contains the rings referencing a struct type already built higher in the tree.
+	cycles []cycle
+}
+
+type structOnPath struct {
+	r *ring
+	// depth is the number of rings with a value between the root and r (included).
+	depth int
+}
+
+type cycle struct {
+	from *ring
+	to   *ring
+}
+
+// build fills the ring r with the structure of the type t.
+// depth is the number of rings with a value between the root and the parent of r (included).
+func (b *ringBuilder) build(r *ring, t reflect.Type, depth int) {
 	switch t.Kind() {
 	case reflect.Ptr:
-		r.buildRing(t.Elem(), tag)
+		b.build(r, t.Elem(), depth)
 	case reflect.Slice,
 		reflect.Array:
 		if len(r.value) > 0 {
@@ -43,8 +75,23 @@ func (r *ring) buildRing(t reflect.Type, tag []string) {
 		} else {
 			r.value = "0"
 		}
-		r.buildRing(t.Elem(), tag)
+		b.build(r, t.Elem(), depth)
 	case reflect.Struct:
+		if len(r.value) > 0 {
+			depth++
+		}
+		if previous, ok := b.path[t]; ok {
+			// The type is referencing itself.
+			// When no value has been added since its previous occurrence (i.e. it is inlined into itself),
+			// the ring doesn't bring anything new, so it is left without children.
+			// Otherwise, it shares the children of the previous occurrence once the tree is complete.
+			if previous.depth < depth {
+				b.cycles = append(b.cycles, cycle{from: r, to: previous.r})
+			}
+			return
+		}
+		b.path[t] = structOnPath{r: r, depth: depth}
+		defer delete(b.path, t)
 		for i := 0; i < t.NumField(); i++ {
 			if len(t.Field(i).PkgPath) > 0 {
 				// the field is not exported, so no need to look at it as we won't be able to set it in a later stage
@@ -52,7 +99,7 @@ func (r *ring) buildRing(t reflect.Type, tag []string) {
 			}
 			field := t.Field(i)
 			var fieldName string
-			tags, ok := lookupTag(field.Tag, tag)
+			tags, ok := lookupTag(field.Tag, b.tag)
 			kind := node
 			if ok {
 				fieldName = tags[0]
@@ -72,7 +119,7 @@ func (r *ring) buildRing(t reflect.Type, tag []string) {
 				kind:  kind,
 				value: strings.ToUpper(fieldName),
 			}
-			node.buildRing(field.Type, tag)
+			b.build(node, field.Type, depth)
 			r.children = append(r.children, node)
 		}
 	case reflect.Map,

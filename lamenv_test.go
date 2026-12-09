@@ -105,6 +105,107 @@ func TestUnmarshalWithOverriding(t *testing.T) {
 
 }
 
+func TestUnmarshalRecursiveType(t *testing.T) {
+	type node struct {
+		Value string `json:"value"`
+		Next  *node  `json:"next"`
+	}
+	type InlineNode struct {
+		*InlineNode `json:",inline"`
+		Value       string `json:"value"`
+	}
+	type tree struct {
+		Value string `json:"value"`
+		Left  *tree  `json:"left"`
+		Right *tree  `json:"right"`
+	}
+
+	testSuites := []struct {
+		title  string
+		config interface{}
+		env    map[string]string
+		result interface{}
+	}{
+		{
+			title:  "pointer to the same type without any environment variable",
+			config: &node{},
+			result: &node{},
+		},
+		{
+			title:  "pointer to the same type",
+			config: &node{},
+			env: map[string]string{
+				"REC_VALUE":      "a",
+				"REC_NEXT_VALUE": "b",
+			},
+			result: &node{Value: "a", Next: &node{Value: "b"}},
+		},
+		{
+			title: "map of a type pointing to itself",
+			config: &struct {
+				Nodes map[string]node `json:"nodes"`
+			}{},
+			env: map[string]string{
+				"REC_NODES_A_VALUE":        "a",
+				"REC_NODES_B_NEXT_UNKNOWN": "b",
+			},
+			result: &struct {
+				Nodes map[string]node `json:"nodes"`
+			}{
+				Nodes: map[string]node{"a": {Value: "a"}},
+			},
+		},
+		{
+			title:  "inline pointer to the same type",
+			config: &InlineNode{},
+			env: map[string]string{
+				"REC_VALUE": "a",
+			},
+			result: &InlineNode{Value: "a"},
+		},
+		{
+			title: "map of a type inlined into itself",
+			config: &struct {
+				Nodes map[string]InlineNode `json:"nodes"`
+			}{},
+			env: map[string]string{
+				"REC_NODES_A_VALUE": "a",
+			},
+			result: &struct {
+				Nodes map[string]InlineNode `json:"nodes"`
+			}{
+				Nodes: map[string]InlineNode{"a": {Value: "a"}},
+			},
+		},
+		{
+			title:  "several pointers to the same type",
+			config: &tree{},
+			env: map[string]string{
+				"REC_LEFT_VALUE": "l",
+			},
+			result: &tree{Left: &tree{Value: "l"}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- Unmarshal(test.config, []string{"REC"})
+			}()
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+				assert.Equal(t, test.result, test.config)
+			case <-time.After(5 * time.Second):
+				t.Fatal("Unmarshal did not return: infinite recursion on a self-referencing type")
+			}
+		})
+	}
+}
+
 func TestUnmarshal(t *testing.T) {
 	testSuites := []struct {
 		title  string

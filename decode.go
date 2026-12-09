@@ -18,6 +18,9 @@ const (
 var durationType = reflect.TypeOf(time.Duration(0))
 
 func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
+	if l.stopRecursion(conf.Type(), parts) {
+		return nil
+	}
 	v := conf
 	// ptr will be used to try if the value is implementing the interface Unmarshaler.
 	// if it's the case then, the implementation of the interface has the priority.
@@ -195,7 +198,41 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 	return nil
 }
 
+// stopRecursion reports whether decoding a value of type t must be stopped,
+// because t is a struct (or a pointer to a struct) already being decoded higher in the tree.
+// It prevents an infinite recursion on a self-referencing type, like a linked list or a tree.
+// Decoding such a type again is only useful when it consumes at least one more part (i.e. it is not inlined into itself)
+// and when at least one environment variable starts with the given parts.
+func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	depth, ok := l.decoding[t]
+	if !ok {
+		return false
+	}
+	return len(parts) <= depth || !contains(parts)
+}
+
+// enterStruct records that the struct type t is being decoded with the given number of parts.
+// It returns the function to call once the struct is decoded.
+func (l *Lamenv) enterStruct(t reflect.Type, depth int) func() {
+	if l.decoding == nil {
+		l.decoding = make(map[reflect.Type]int)
+	}
+	previous, wasDecoding := l.decoding[t]
+	l.decoding[t] = depth
+	return func() {
+		if wasDecoding {
+			l.decoding[t] = previous
+		} else {
+			delete(l.decoding, t)
+		}
+	}
+}
+
 func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
+	defer l.enterStruct(v.Type(), len(parts))()
 	for i := 0; i < v.NumField(); i++ {
 		field := v.Field(i)
 		fieldType := v.Type().Field(i)
