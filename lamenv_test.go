@@ -714,6 +714,8 @@ func TestUnmarshal(t *testing.T) {
 			}{},
 			env: map[string]string{
 				"MY_PREFIX_MATCH_PROXY": "http://example.invalid",
+				// it contains the prefix of the field followed by an underscore, but doesn't start with it.
+				"MY_PREFIX_MATCH_PROXY_URL": "http://example.invalid",
 			},
 			result: &struct {
 				Proxy *struct {
