@@ -1142,6 +1142,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 	type value struct {
 		X int   `json:"x"`
 		B inner `json:"b"`
+		Z int   `json:"z"`
 	}
 	// DET_A_B_X alone is ambiguous: it can be the field X of the key "a_b" or the field B.X of the key "a".
 	testSuites := []struct {
@@ -1173,6 +1174,16 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				"DET_C_B_X": "2",
 			},
 			err: "too many possibilities available when choosing the key 'A'",
+		},
+		{
+			title: "used by several keys",
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+				// inner has no field Z, so DET_A_B_Z can only be the field Z of the key "a_b".
+				"DET_A_B_Z": "3",
+			},
+			err: "the variable DET_A_B_X can be used by several keys: 'a', 'a_b'",
 		},
 	}
 	for _, test := range testSuites {

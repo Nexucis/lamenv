@@ -274,12 +274,15 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	}
 	sort.Strings(variables)
 	// unresolved contains the variables for which the parser failed (usually because several keys are possible),
-	// associated to the error returned by the parser.
+	// associated to the error returned by the parser and to the keys they can belong to.
 	type unresolvedVariable struct {
 		name string
 		err  error
+		keys []string
 	}
 	var unresolved []unresolvedVariable
+	// decoded contains the keys decoded, as returned by the parser.
+	decoded := make(map[string]bool)
 	for _, e := range variables {
 		if _, ok := l.env[e]; !ok {
 			// the variable has already been used to decode the key found with another variable
@@ -290,7 +293,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		if err != nil {
 			// The variable can still be used to decode the key found with another variable.
 			// So it's only an error if the variable remains unused once every other variable is decoded.
-			unresolved = append(unresolved, unresolvedVariable{name: e, err: err})
+			unresolved = append(unresolved, unresolvedVariable{name: e, err: err, keys: possibleKeys(futureParts, parser)})
 			continue
 		}
 		if len(prefix) == 0 {
@@ -305,10 +308,21 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
 		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		valMap.SetMapIndex(key, value)
+		decoded[prefix] = true
 	}
 	for _, u := range unresolved {
 		if _, ok := l.env[u.name]; ok {
 			return u.err
+		}
+		// The variable has been used to decode a key. It must not have been used by several keys.
+		var keys []string
+		for _, k := range u.keys {
+			if decoded[k] {
+				keys = append(keys, strings.ToLower(k))
+			}
+		}
+		if len(keys) > 1 {
+			return fmt.Errorf("the variable %s can be used by several keys: '%s'", u.name, strings.Join(keys, "', '"))
 		}
 	}
 	// Set the built up map to the value
