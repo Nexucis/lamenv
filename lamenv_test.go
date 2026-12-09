@@ -1134,41 +1134,90 @@ func TestMarshal(t *testing.T) {
 	}
 }
 
+// address is a struct implementing encoding.TextUnmarshaler, decoded from a variable like "localhost:80".
+// Only the variable named after it is read, but the parser guessing the keys of a map sees its fields.
+type address struct {
+	Host string `json:"host"`
+	Port string `json:"port"`
+}
+
+func (a *address) UnmarshalText(text []byte) error {
+	a.Host, a.Port, _ = strings.Cut(string(text), ":")
+	return nil
+}
+
 func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 	type inner struct {
 		X int `json:"x"`
 		Y int `json:"y"`
 	}
+	// DET_A_B_X alone is ambiguous for the type value: it can be the field X of the key "a_b" or the field B.X of the key "a".
 	type value struct {
+		A int   `json:"a"`
 		X int   `json:"x"`
 		B inner `json:"b"`
 		Z int   `json:"z"`
 	}
-	// DET_A_B_X alone is ambiguous: it can be the field X of the key "a_b" or the field B.X of the key "a".
+	type element struct {
+		X int     `json:"x"`
+		Z int     `json:"z"`
+		B []inner `json:"b"`
+	}
+	type server struct {
+		Address address `json:"address"`
+		Host    string  `json:"host"`
+		X       int     `json:"x"`
+	}
+	type withAddress struct {
+		A int     `json:"a"`
+		Z address `json:"z"`
+	}
+	type xOnly struct {
+		X int `json:"x"`
+	}
+	type withSlice struct {
+		Y int     `json:"y"`
+		X int     `json:"x"`
+		L []xOnly `json:"l"`
+	}
+	type withNestedMap struct {
+		B struct {
+			M struct {
+				K int `json:"k"`
+			} `json:"m"`
+		} `json:"b"`
+		M map[string]int `json:"m"`
+		Z int            `json:"z"`
+	}
 	testSuites := []struct {
-		title  string
+		title string
+		// config returns a new map to decode the environment variables into.
+		config func() interface{}
 		env    map[string]string
-		result map[string]value
+		result interface{}
 		err    string
 	}{
 		{
-			title: "resolved by a variable of a parent field",
+			title:  "resolved by a variable of a parent field",
+			config: func() interface{} { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_X": "2",
 			},
-			result: map[string]value{"a": {X: 1, B: inner{X: 2}}},
+			result: &map[string]value{"a": {X: 1, B: inner{X: 2}}},
 		},
 		{
-			title: "resolved by a variable of a sibling field",
+			title:  "resolved by a variable of a sibling field",
+			config: func() interface{} { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_B_X": "1",
 				"DET_A_B_Y": "2",
 			},
-			result: map[string]value{"a": {B: inner{X: 1, Y: 2}}},
+			result: &map[string]value{"a": {B: inner{X: 1, Y: 2}}},
 		},
 		{
-			title: "not resolved",
+			title:  "not resolved",
+			config: func() interface{} { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_B_X": "1",
 				"DET_C_B_X": "2",
@@ -1176,14 +1225,90 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			err: "too many possibilities available when choosing the key 'A'",
 		},
 		{
-			title: "used by several keys",
+			title:  "read by several keys",
+			config: func() interface{} { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_X": "2",
 				// inner has no field Z, so DET_A_B_Z can only be the field Z of the key "a_b".
 				"DET_A_B_Z": "3",
 			},
-			err: "the variable DET_A_B_X can be used by several keys: 'a', 'a_b'",
+			err: "the variable DET_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys before its turn",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				// DET_A_A sorts before DET_A_B_X, so the key "a" reads DET_A_B_X before it is visited.
+				"DET_A_A":   "1",
+				"DET_A_B_X": "2",
+				"DET_A_B_Z": "3",
+			},
+			err: "the variable DET_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys of a map of slices",
+			config: func() interface{} { return &map[string][]element{} },
+			env: map[string]string{
+				"DET_A_0_X": "1",
+				// it can be the field B[0].X of the first element of the key "a",
+				// or the field X of the first element of the key "a_0_b".
+				"DET_A_0_B_0_X": "2",
+				"DET_A_0_B_0_Z": "3",
+			},
+			err: "the variable DET_A_0_B_0_X is read by several keys: 'a', 'a_0_b'",
+		},
+		{
+			title:  "read by several keys through a nested map",
+			config: func() interface{} { return &map[string]withNestedMap{} },
+			env: map[string]string{
+				// it can be the field B.M.K of the key "a", or the key "k" of the field M of the key "a_b".
+				"DET_A_B_M_K": "1",
+				"DET_A_B_Z":   "2",
+				"DET_A_M_X":   "3",
+			},
+			err: "the variable DET_A_B_M_K is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "not read by every key it can belong to",
+			config: func() interface{} { return &map[string]server{} },
+			env: map[string]string{
+				// it can be the field Address.Host of the key "a", or the field Host of the key "a_address".
+				// But the key "a" doesn't read it, because only DET_A_ADDRESS is read to decode the field Address.
+				"DET_A_ADDRESS_HOST": "h",
+				"DET_A_ADDRESS_X":    "2",
+				"DET_A_X":            "1",
+			},
+			result: &map[string]server{
+				"a":         {X: 1},
+				"a_address": {Host: "h", X: 2},
+			},
+		},
+		{
+			title:  "found by a variable it doesn't read",
+			config: func() interface{} { return &map[string]withAddress{} },
+			env: map[string]string{
+				"DET_B_A": "1",
+				// it can only be the field Z.Host of the key "b", but only DET_B_Z is read to decode the field Z.
+				// So the key "b" is decoded a second time, reading DET_B_A again, and DET_B_Z_HOST is ignored.
+				"DET_B_Z_HOST": "h",
+			},
+			result: &map[string]withAddress{"b": {A: 1}},
+		},
+		{
+			title:  "not read by a key with a gap in the slice indexes",
+			config: func() interface{} { return &map[string]withSlice{} },
+			env: map[string]string{
+				// it can be the field X of the key "k_l_1", or the field X of the element L[1] of the key "k".
+				// But the key "k" doesn't read it, because the elements of a slice are read from the index 0.
+				"DET_K_L_1_X": "11",
+				"DET_K_L_1_Y": "5",
+				"DET_K_Y":     "1",
+			},
+			result: &map[string]withSlice{
+				"k":     {Y: 1},
+				"k_l_1": {Y: 5, X: 11},
+			},
 		},
 	}
 	for _, test := range testSuites {
@@ -1194,8 +1319,8 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			// The environment variables are stored in a map, which is iterated in a random order.
 			// Decoding several times makes sure the result doesn't depend on this order.
 			for i := 0; i < 50; i++ {
-				config := map[string]value{}
-				err := Unmarshal(&config, []string{"DET"})
+				config := test.config()
+				err := Unmarshal(config, []string{"DET"})
 				if test.err != "" {
 					if !assert.EqualError(t, err, test.err) {
 						return

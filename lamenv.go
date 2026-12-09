@@ -56,8 +56,8 @@ type Marshaler interface {
 // the same environment variable for different field in the struct (that could be at different depth).
 // It's usually because when using a map, the method has to guess which key to use to unmarshal the environment variable.
 // And sometimes, it's possible there are several keys found.
-// It doesn't fail if exactly one of these keys is found with other environment variables:
-// the ambiguous variable is then used to unmarshal this key.
+// It doesn't fail if the key is found through other environment variables: the ambiguous variable is then used to unmarshal it.
+// It fails if the same environment variable is read to unmarshal several keys.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1
@@ -111,6 +111,9 @@ type Lamenv struct {
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
+	// keyReads contains, for each map key being decoded, the environment variables read to decode its value.
+	// When a map is in the value of another map, the keys of the inner map come after the key of the outer map.
+	keyReads [][]string
 	// env is the map that is representing the list of the environment variable visited
 	// The key is the name of the variable.
 	// The value is not important, since once the variable would be used, then the key will be removed

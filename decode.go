@@ -47,8 +47,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 
 	if p, ok := ptr.Interface().(encoding.TextUnmarshaler); ok {
 		if variable, input, exist := lookupEnv(parts); exist {
-			// remove the variable to avoid reusing it later
-			delete(l.env, variable)
+			l.consume(variable)
 			if err := p.UnmarshalText([]byte(input)); err != nil {
 				return err
 			}
@@ -74,8 +73,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		}
 	default:
 		if variable, input, exist := lookupEnv(parts); exist {
-			// remove the variable to avoid to reuse it later
-			delete(l.env, variable)
+			l.consume(variable)
 			return l.decodeNative(v, input)
 		}
 	}
@@ -274,15 +272,14 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	}
 	sort.Strings(variables)
 	// unresolved contains the variables for which the parser failed (usually because several keys are possible),
-	// associated to the error returned by the parser and to the keys they can belong to.
+	// associated to the error returned by the parser.
 	type unresolvedVariable struct {
 		name string
 		err  error
-		keys []string
 	}
 	var unresolved []unresolvedVariable
-	// decoded contains the keys decoded, as returned by the parser.
-	decoded := make(map[string]bool)
+	// readBy contains the variables read to decode the keys, associated to the key reading them.
+	readBy := make(map[string]string)
 	for _, e := range variables {
 		if _, ok := l.env[e]; !ok {
 			// the variable has already been used to decode the key found with another variable
@@ -293,7 +290,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		if err != nil {
 			// The variable can still be used to decode the key found with another variable.
 			// So it's only an error if the variable remains unused once every other variable is decoded.
-			unresolved = append(unresolved, unresolvedVariable{name: e, err: err, keys: possibleKeys(futureParts, parser)})
+			unresolved = append(unresolved, unresolvedVariable{name: e, err: err})
 			continue
 		}
 		if len(prefix) == 0 {
@@ -302,30 +299,49 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		}
 		keyString := strings.ToLower(prefix)
 		value := reflect.Indirect(reflect.New(valueType))
-		if err := l.decode(value, append(parts, keyString)); err != nil {
+		read, err := l.decodeMapValue(value, append(parts, keyString))
+		if err != nil {
 			return err
+		}
+		// A variable read to decode several keys would end up in each of them, while it can only belong to one.
+		for _, variable := range read {
+			if other, ok := readBy[variable]; ok && other != keyString {
+				keys := []string{other, keyString}
+				sort.Strings(keys)
+				return fmt.Errorf("the variable %s is read by several keys: '%s', '%s'", variable, keys[0], keys[1])
+			}
+			readBy[variable] = keyString
 		}
 		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
 		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		valMap.SetMapIndex(key, value)
-		decoded[prefix] = true
 	}
 	for _, u := range unresolved {
 		if _, ok := l.env[u.name]; ok {
+			// no key it can belong to has been found through another variable
 			return u.err
-		}
-		// The variable has been used to decode a key. It must not have been used by several keys.
-		var keys []string
-		for _, k := range u.keys {
-			if decoded[k] {
-				keys = append(keys, strings.ToLower(k))
-			}
-		}
-		if len(keys) > 1 {
-			return fmt.Errorf("the variable %s can be used by several keys: '%s'", u.name, strings.Join(keys, "', '"))
 		}
 	}
 	// Set the built up map to the value
 	v.Set(valMap)
 	return nil
+}
+
+// decodeMapValue decodes the value of a map key.
+// It returns the environment variables read to decode it, in the order they were read.
+func (l *Lamenv) decodeMapValue(value reflect.Value, parts []string) ([]string, error) {
+	depth := len(l.keyReads)
+	l.keyReads = append(l.keyReads, nil)
+	defer func() { l.keyReads = l.keyReads[:depth] }()
+	err := l.decode(value, parts)
+	return l.keyReads[depth], err
+}
+
+// consume removes the environment variable from the ones left to decode,
+// and records it as read by each map key being decoded.
+func (l *Lamenv) consume(variable string) {
+	delete(l.env, variable)
+	for i := range l.keyReads {
+		l.keyReads[i] = append(l.keyReads[i], variable)
+	}
 }

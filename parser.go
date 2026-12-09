@@ -146,22 +146,6 @@ func guessPrefix(parts []string, r *ring) (string, error) {
 	return bfs(parts, r)
 }
 
-// possibleKeys returns every key the parts can belong to:
-// a key is a beginning of the parts, followed by parts matching at least one path of the ring r.
-func possibleKeys(parts []string, r *ring) []string {
-	var keys []string
-	for i := 1; i < len(parts); i++ {
-		var paths uint64
-		for _, child := range r.children {
-			pathPossibility(parts, i, child, &paths)
-		}
-		if paths > 0 {
-			keys = append(keys, strings.Join(parts[:i], "_"))
-		}
-	}
-	return keys
-}
-
 func bfs(parts []string, r *ring) (string, error) {
 	nodes := []*ring{r}
 	var result string
