@@ -39,7 +39,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	}
 
 	if p, ok := ptr.Interface().(Unmarshaler); ok {
-		if err := p.UnmarshalEnv(parts); err != nil {
+		if err := l.asNewObject(func() error { return p.UnmarshalEnv(parts) }); err != nil {
 			return err
 		}
 		// in case the method UnmarshalEnv() is setting some parameter in the struct, we have to save these changes
@@ -47,7 +47,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		return nil
 	}
 
-	if p, ok := ptr.Interface().(encoding.TextUnmarshaler); ok {
+	if p, ok := l.textUnmarshaler(ptr); ok {
 		if variable, input, exist := lookupEnv(parts); exist {
 			// remove the variable to avoid reusing it later
 			delete(l.env, variable)
@@ -203,6 +203,38 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 	return nil
 }
 
+// asNewObject calls f, a method of a type implementing Unmarshaler or encoding.TextUnmarshaler.
+// If f calls the method Unmarshal of the same Lamenv, that call decodes a new object:
+// it doesn't see the struct types being decoded by the current call, which are restored afterwards.
+func (l *Lamenv) asNewObject(f func() error) error {
+	decoding, fields := l.decoding, l.fields
+	l.decoding, l.fields = nil, nil
+	defer func() {
+		l.decoding, l.fields = decoding, fields
+	}()
+	return f()
+}
+
+// textUnmarshaler returns the value of ptr as an encoding.TextUnmarshaler whose method UnmarshalText
+// is called through the method asNewObject, if ptr implements encoding.TextUnmarshaler.
+func (l *Lamenv) textUnmarshaler(ptr reflect.Value) (encoding.TextUnmarshaler, bool) {
+	p, ok := ptr.Interface().(encoding.TextUnmarshaler)
+	if !ok {
+		return nil, false
+	}
+	return textUnmarshalerCall{l: l, p: p}, true
+}
+
+// textUnmarshalerCall calls the method UnmarshalText of p through the method asNewObject of l.
+type textUnmarshalerCall struct {
+	l *Lamenv
+	p encoding.TextUnmarshaler
+}
+
+func (c textUnmarshalerCall) UnmarshalText(text []byte) error {
+	return c.l.asNewObject(func() error { return c.p.UnmarshalText(text) })
+}
+
 // structDecoding describes a struct type being decoded.
 type structDecoding struct {
 	// depth is the number of parts used to decode the innermost occurrence of the type.
@@ -256,7 +288,7 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !containsPrefix(parts) {
 		// a struct reads the environment variables starting with its prefix followed by an underscore,
 		// and only reads the variable named after its prefix through an inline field.
-		if _, _, exist := lookupEnv(parts); !exist || !l.readsOwnVariable(t, nil) {
+		if _, _, exist := lookupEnv(parts); !exist || !l.readsOwnVariable(t, len(parts), nil) {
 			return true, nil
 		}
 	}
@@ -280,8 +312,10 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 // It reads it through its inline (or squash) fields, which the method decodeStruct decodes with the same parts:
 // a field implementing Unmarshaler or encoding.TextUnmarshaler, a field holding a value decoded by the method decodeNative,
 // or a struct reading this variable through its own inline fields.
+// depth is the number of parts of the value: an inline struct whose type is already being decoded with as many parts
+// isn't decoded (see the method stopRecursion), so it doesn't read the variable.
 // seen contains the struct types already looked at, so that a struct inlined into itself is looked at once.
-func (l *Lamenv) readsOwnVariable(t reflect.Type, seen []reflect.Type) bool {
+func (l *Lamenv) readsOwnVariable(t reflect.Type, depth int, seen []reflect.Type) bool {
 	if containsType(seen, t) {
 		return false
 	}
@@ -300,17 +334,23 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, seen []reflect.Type) bool {
 			continue
 		}
 		fieldType := field.Type
+		// like the method decode, the pointer itself is tested for the interfaces, and only one pointer is followed.
+		ptr := fieldType
 		if fieldType.Kind() == reflect.Pointer {
-			// like the method decode, only one pointer is followed.
 			fieldType = fieldType.Elem()
+		} else {
+			ptr = reflect.PointerTo(fieldType)
 		}
-		ptr := reflect.PointerTo(fieldType)
 		if ptr.Implements(unmarshaler) || ptr.Implements(textUnmarshaler) {
 			return true
 		}
 		switch fieldType.Kind() {
 		case reflect.Struct:
-			if l.readsOwnVariable(fieldType, seen) {
+			if d, ok := l.decoding[fieldType]; ok && depth <= d.depth {
+				// the method stopRecursion stops this field: its type is already being decoded with these parts.
+				continue
+			}
+			if l.readsOwnVariable(fieldType, depth, seen) {
 				return true
 			}
 		case reflect.String, reflect.Bool,

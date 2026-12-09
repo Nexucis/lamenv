@@ -139,6 +139,18 @@ type shadowingNode struct {
 	Name           string         `json:"name"`
 }
 
+// OmittedShadowedParent and omittingShadowingNode are like ShadowedParent and shadowingNode,
+// with the omitempty option on their fields Parent.
+type OmittedShadowedParent struct {
+	Parent *omittingShadowingNode `json:"parent,omitempty"`
+}
+
+type omittingShadowingNode struct {
+	OmittedShadowedParent `json:",inline"`
+	Parent                *omittingShadowingNode `json:"parent,omitempty"`
+	Name                  string                 `json:"name"`
+}
+
 // aliasRoot, aliasMiddle and aliasFork are inlined into each other, so that the struct types inlined
 // before the fields of aliasFork fill a slice up to its capacity.
 // The field Y of aliasLoop can be read through the fields L and O.B.L of aliasFork.
@@ -177,6 +189,32 @@ type nodeName struct {
 func (n *nodeName) UnmarshalText(text []byte) error {
 	n.Value = string(text)
 	return nil
+}
+
+// crossInlineA and crossInlineB are inlined into each other, crossInlineB through the struct crossInlineWrapper.
+// Only crossInlineB reads the variable named after it, through its inline field Name.
+type crossInlineA struct {
+	Parent  *crossInlineB      `json:"parent"`
+	Wrapper crossInlineWrapper `json:",inline"`
+}
+
+type crossInlineWrapper struct {
+	In *crossInlineB `json:",inline"`
+}
+
+type crossInlineB struct {
+	Back *crossInlineA `json:",inline"`
+	Name nodeName      `json:"name,inline"`
+}
+
+// inheritingPerson reads the variable named after it through its inline field Base, which holds its parent.
+type inheritingPerson struct {
+	Base *personBase `json:"base,inline"`
+}
+
+type personBase struct {
+	Name   nodeName          `json:"name,inline"`
+	Parent *inheritingPerson `json:"parent"`
 }
 
 // nodeLabel implements Unmarshaler. Inlined into a struct, it reads the variable named after the struct.
@@ -302,6 +340,13 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		Any       interface{}   `json:"any,inline"`
 		Parent    *hiddenPerson `json:"parent"`
 	}
+	// namedPointer is a pointer to a type implementing encoding.TextUnmarshaler, but it has no method itself.
+	type namedPointer *nodeName
+	// pointedPerson has an inline field that doesn't read the variable named after it: Name isn't decoded as text.
+	type pointedPerson struct {
+		Name   namedPointer   `json:"name,inline"`
+		Parent *pointedPerson `json:"parent"`
+	}
 	// InlineParent is inlined into itself.
 	type InlineParent struct {
 		*InlineParent `json:",inline"`
@@ -380,6 +425,40 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			result: &hiddenPerson{},
 		},
 		{
+			title:  "variable named after a pointer to the same type with an inline field of a named pointer type",
+			config: &pointedPerson{},
+			env: map[string]string{
+				"REC_PARENT": "bob",
+			},
+			result: &pointedPerson{Name: &nodeName{}},
+		},
+		{
+			title:  "variable named after a pointer to a type inlined into a type being decoded with the same prefix",
+			config: &crossInlineA{},
+			env: map[string]string{
+				// crossInlineB reads it through Parent. Parent.Back doesn't read it: its field Wrapper.In would read it,
+				// but crossInlineB is already being decoded with the same prefix.
+				"REC_PARENT": "bob",
+			},
+			result: &crossInlineA{
+				Parent:  &crossInlineB{Name: nodeName{Value: "bob"}},
+				Wrapper: crossInlineWrapper{In: &crossInlineB{}},
+			},
+		},
+		{
+			title:  "variable named after a pointer to the same type held by an inline struct",
+			config: &inheritingPerson{},
+			env: map[string]string{
+				"REC": "alice",
+				// personBase is being decoded with a shorter prefix, so the inline field Base of the parent reads it.
+				"REC_PARENT": "bob",
+			},
+			result: &inheritingPerson{Base: &personBase{
+				Name:   nodeName{Value: "alice"},
+				Parent: &inheritingPerson{Base: &personBase{Name: nodeName{Value: "bob"}}},
+			}},
+		},
+		{
 			title:  "variable named after a pointer to a type inlined into itself",
 			config: &InlineParent{},
 			env: map[string]string{
@@ -387,6 +466,16 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				"REC_PARENT": "bob",
 			},
 			result: &InlineParent{},
+		},
+		{
+			title:  "variable named after a pointer to the same type and variables starting with its prefix",
+			config: &node{},
+			env: map[string]string{
+				// node doesn't read REC_NEXT, but it reads REC_NEXT_VALUE.
+				"REC_NEXT":       "enabled",
+				"REC_NEXT_VALUE": "b",
+			},
+			result: &node{Next: &node{Value: "b"}},
 		},
 		{
 			title:  "variable containing the prefix of a pointer to the same type",
@@ -576,6 +665,16 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			},
 			err: "the environment variables starting with REC_PARENT can be read through several fields of lamenv.shadowingNode: " +
 				"'ShadowedParent.Parent' and 'Parent'",
+		},
+		{
+			title:  "inlined field with the same name as another field, with the omitempty option",
+			config: &omittingShadowingNode{},
+			env: map[string]string{
+				// Before, the value was decoded through both fields, since the omitempty option stopped the recursion.
+				"REC_PARENT_NAME": "a",
+			},
+			err: "the environment variables starting with REC_PARENT can be read through several fields of lamenv.omittingShadowingNode: " +
+				"'OmittedShadowedParent.Parent' and 'Parent'",
 		},
 		{
 			title:  "inlined field with the same name as another field after crossing the cycle many times",
@@ -780,7 +879,8 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			// Before the fix, Unmarshal never returned, and the test binary failed with a stack overflow or a timeout.
 			err := Unmarshal(test.config, []string{"REC"})
 			if test.err != "" {
-				assert.EqualError(t, err, test.err)
+				// The error of a map can wrap the error expected, to tell the variable it's about.
+				assert.ErrorContains(t, err, test.err)
 				return
 			}
 			assert.NoError(t, err)
@@ -804,6 +904,80 @@ func TestUnmarshalRecursiveTypeAfterError(t *testing.T) {
 	c := &concatNode{}
 	assert.NoError(t, l.Unmarshal(c, []string{"REC"}))
 	assert.Equal(t, &concatNode{A: &concatNode{X: 2}}, c)
+}
+
+// referenceLamenv is the Lamenv that endpointRef and endpointText use, like a Lamenv kept in a package variable.
+var referenceLamenv *Lamenv
+
+// endpoint can fall back on another endpoint, decoded from the section its variable names:
+// with REF_FALLBACK=BACKUP, BACKUP_URL is the URL of the fallback. Since the fields holding the other endpoint
+// are not exported, the type isn't self-referencing for the decoder.
+type endpoint struct {
+	URL      string       `json:"url"`
+	Fallback endpointRef  `json:"fallback"`
+	Mirror   endpointText `json:"mirror"`
+}
+
+// endpointRef implements Unmarshaler by decoding the section its variable names with referenceLamenv.
+type endpointRef struct {
+	e *endpoint
+}
+
+func (r *endpointRef) UnmarshalEnv(parts []string) error {
+	name, ok := os.LookupEnv(buildEnvVariable(parts))
+	if !ok {
+		return nil
+	}
+	r.e = &endpoint{}
+	return referenceLamenv.Unmarshal(r.e, strings.Split(name, "_"))
+}
+
+// endpointText implements encoding.TextUnmarshaler by decoding the section its variable names with referenceLamenv.
+type endpointText struct {
+	e *endpoint
+}
+
+func (r *endpointText) UnmarshalText(text []byte) error {
+	r.e = &endpoint{}
+	return referenceLamenv.Unmarshal(r.e, strings.Split(string(text), "_"))
+}
+
+func TestUnmarshalTypeBeingDecodedFromAnUnmarshaler(t *testing.T) {
+	// A call of Unmarshal made by an Unmarshaler, with the same Lamenv, decodes a new object,
+	// even when the type of the object is being decoded by the call in progress.
+	testSuites := []struct {
+		title  string
+		env    map[string]string
+		result endpoint
+	}{
+		{
+			title:  "with a prefix no longer than the one in progress, from UnmarshalEnv",
+			env:    map[string]string{"REF_URL": "a", "REF_FALLBACK": "BACKUP", "BACKUP_URL": "b"},
+			result: endpoint{URL: "a", Fallback: endpointRef{e: &endpoint{URL: "b"}}},
+		},
+		{
+			title:  "with a prefix no longer than the one in progress, from UnmarshalText",
+			env:    map[string]string{"REF_URL": "a", "REF_MIRROR": "BACKUP", "BACKUP_URL": "b"},
+			result: endpoint{URL: "a", Mirror: endpointText{e: &endpoint{URL: "b"}}},
+		},
+		{
+			title:  "the same section through two fields",
+			env:    map[string]string{"REF_FALLBACK": "SHARED_DB", "REF_MIRROR": "SHARED_DB", "SHARED_DB_URL": "db"},
+			result: endpoint{Fallback: endpointRef{e: &endpoint{URL: "db"}}, Mirror: endpointText{e: &endpoint{URL: "db"}}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			referenceLamenv = New()
+			var e endpoint
+			if assert.NoError(t, referenceLamenv.Unmarshal(&e, []string{"REF"})) {
+				assert.Equal(t, test.result, e)
+			}
+		})
+	}
 }
 
 func TestUnmarshal(t *testing.T) {
