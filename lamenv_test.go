@@ -41,6 +41,14 @@ func (s *valueString) UnmarshalEnv(parts []string) error {
 	return nil
 }
 
+// envString is a string implementing Unmarshaler: it is decoded from the variable named after its prefix.
+type envString string
+
+func (s *envString) UnmarshalEnv(parts []string) error {
+	*s = envString(os.Getenv(buildEnvVariable(parts)))
+	return nil
+}
+
 func TestUnmarshalWithOverriding(t *testing.T) {
 	type InlineStruct struct {
 		A string `json:"a"`
@@ -794,6 +802,83 @@ func TestUnmarshal(t *testing.T) {
 				Custom *valueString `json:"custom,omitempty"`
 			}{
 				Custom: func() *valueString { v := valueString("x"); return &v }(),
+			},
+		},
+		{
+			title: "omitempty decodes an Unmarshaler when a variable is named after it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *envString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_CUSTOM": "x",
+			},
+			result: &struct {
+				Custom *envString `json:"custom,omitempty"`
+			}{
+				Custom: func() *envString { v := envString("x"); return &v }(),
+			},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PROXY": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a slice",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts *[]string `json:"hosts,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_HOSTS": "a",
+			},
+			result: &struct {
+				Hosts *[]string `json:"hosts,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a map",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_LABELS": "a",
+			},
+			result: &struct {
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty decodes a slice and a map from the variables of their elements",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts  []string          `json:"hosts,omitempty"`
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_HOSTS_0":  "a",
+				"PREFIX_MATCH_LABELS_K": "b",
+			},
+			result: &struct {
+				Hosts  []string          `json:"hosts,omitempty"`
+				Labels map[string]string `json:"labels,omitempty"`
+			}{
+				Hosts:  []string{"a"},
+				Labels: map[string]string{"k": "b"},
 			},
 		},
 	}

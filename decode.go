@@ -217,18 +217,9 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 				}
 				continue
 			}
-			if containStr(tags, omitempty) {
-				fieldParts := append(parts, fieldName)
-				if isSingleValue(fieldType.Type) {
-					// The field is only decoded if an environment variable is named after it.
-					if _, _, exist := lookupEnv(fieldParts); !exist {
-						continue
-					}
-				} else if !contains(fieldParts) {
-					// The field is only decoded if an environment variable is named after it,
-					// or starts with its name followed by an underscore.
-					continue
-				}
+			if containStr(tags, omitempty) && !hasVariable(fieldType.Type, append(parts, fieldName)) {
+				// no environment variable can be decoded into the field, so it is left as it is.
+				continue
 			}
 		} else {
 			fieldName = fieldType.Name
@@ -245,27 +236,27 @@ var (
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
 
-// isSingleValue returns true if a value of the type t is decoded from a single environment variable named after its parts,
-// like a native type or a type implementing encoding.TextUnmarshaler.
+// hasVariable returns true if at least one environment variable can be decoded into a value of the type t
+// named after the parts. It follows the way the method decode reads each type:
+//   - a native type, or a type implementing encoding.TextUnmarshaler, reads the variable named after the parts;
+//   - a struct, a map or a slice reads the variables starting with the parts followed by an underscore;
+//   - a type implementing Unmarshaler can read any of them.
+//
 // A pointer is considered like the type it points to, as it is the case in the method decode.
-func isSingleValue(t reflect.Type) bool {
+func hasVariable(t reflect.Type, parts []string) bool {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	ptr := reflect.PointerTo(t)
 	if ptr.Implements(unmarshalerType) {
-		// a custom implementation can use any environment variable starting with its parts.
-		return false
+		return contains(parts)
 	}
-	if ptr.Implements(textUnmarshalerType) {
-		return true
+	isComposite := t.Kind() == reflect.Map || t.Kind() == reflect.Slice || t.Kind() == reflect.Struct
+	if isComposite && !ptr.Implements(textUnmarshalerType) {
+		return containsPrefix(parts)
 	}
-	switch t.Kind() {
-	case reflect.Map, reflect.Slice, reflect.Struct:
-		return false
-	default:
-		return true
-	}
+	_, _, exist := lookupEnv(parts)
+	return exist
 }
 
 func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {

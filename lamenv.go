@@ -180,6 +180,21 @@ func contains(parts []string) bool {
 	return false
 }
 
+// containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
+func containsPrefix(parts []string) bool {
+	prefix := buildEnvVariable(parts) + "_"
+	for _, e := range os.Environ() {
+		envSplit := strings.SplitN(e, "=", 2)
+		if len(envSplit) != 2 {
+			continue
+		}
+		if strings.HasPrefix(envSplit[0], prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookupEnv is returning:
 // 1. the name of the environment variable
 // 2. the value of the environment variable
