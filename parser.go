@@ -3,6 +3,7 @@ package lamenv
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,9 @@ const (
 	// deadLeaf will design a leaf which is not the end of a tree but more a node where we cannot determinate what is coming next
 	deadLeaf
 )
+
+// sliceIndex is the value standing for the index of a slice element. It matches any index.
+const sliceIndex = "*"
 
 // ring will represent the struct hold by reflect.Type
 type ring struct {
@@ -39,9 +43,9 @@ func (r *ring) buildRing(t reflect.Type, tag []string) {
 	case reflect.Slice,
 		reflect.Array:
 		if len(r.value) > 0 {
-			r.value = r.value + "_0"
+			r.value = r.value + "_" + sliceIndex
 		} else {
-			r.value = "0"
+			r.value = sliceIndex
 		}
 		r.buildRing(t.Elem(), tag)
 	case reflect.Struct:
@@ -107,17 +111,30 @@ func findPrefixes(parts []string, pos int, value string) []possiblePrefix {
 	return result
 }
 
+// consumePart returns true if the parts starting at the position pos match the value,
+// and the position of the last part matching it.
 func consumePart(parts []string, pos int, value string) (bool, int) {
-	aggregatedValue := parts[pos]
-	i := pos + 1
-	for i < len(parts) && aggregatedValue != value {
-		aggregatedValue = fmt.Sprintf("%s_%s", aggregatedValue, parts[i])
-		i++
-	}
-	if aggregatedValue != value {
+	tokens := strings.Split(value, "_")
+	if pos+len(tokens) > len(parts) {
 		return false, 0
 	}
-	return true, i - 1
+	for i, token := range tokens {
+		part := parts[pos+i]
+		if token == sliceIndex {
+			if !isSliceIndex(part) {
+				return false, 0
+			}
+		} else if part != token {
+			return false, 0
+		}
+	}
+	return true, pos + len(tokens) - 1
+}
+
+// isSliceIndex returns true if the part is a slice index, written like the decoder does.
+func isSliceIndex(part string) bool {
+	i, err := strconv.Atoi(part)
+	return err == nil && i >= 0 && strconv.Itoa(i) == part
 }
 
 // guessPrefix is a way to determinate what is the missing prefix key that would complete the parts in order to have a complete ring

@@ -37,7 +37,7 @@ func TestNew(t *testing.T) {
 			config: []string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    "*",
 				children: nil,
 			},
 		},
@@ -46,7 +46,7 @@ func TestNew(t *testing.T) {
 			config: [1]string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    "*",
 				children: nil,
 			},
 		},
@@ -90,12 +90,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_0",
+						value:    "SLICE_*",
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_0",
+						value:    "ARRAY_*",
 						children: nil,
 					},
 					{
@@ -118,7 +118,7 @@ func TestNew(t *testing.T) {
 			}{},
 			result: &ring{
 				kind:  root,
-				value: "0",
+				value: "*",
 				children: []*ring{
 					{
 						kind:     leaf,
@@ -137,12 +137,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_0",
+						value:    "SLICE_*",
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_0",
+						value:    "ARRAY_*",
 						children: nil,
 					},
 					{
@@ -234,11 +234,11 @@ func TestNew(t *testing.T) {
 										children: []*ring{
 											{
 												kind:  node,
-												value: "SLICE_0",
+												value: "SLICE_*",
 												children: []*ring{
 													{
 														kind:  node,
-														value: "ARRAY_0",
+														value: "ARRAY_*",
 														children: []*ring{
 															{
 																kind:     deadLeaf,
@@ -268,7 +268,7 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: "*",
 						children: []*ring{
 							{
 								kind:     leaf,
@@ -562,6 +562,82 @@ func TestGuessPrefix(t *testing.T) {
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
 			prefix, err := guessPrefix(strings.Split(test.part, "_"), test.r)
+			assert.NoError(t, err)
+			assert.Equal(t, test.result, prefix)
+		})
+	}
+}
+
+func TestGuessPrefixWithSliceIndex(t *testing.T) {
+	type elem struct {
+		X int `json:"x"`
+	}
+	type slice struct {
+		L []elem `json:"l"`
+	}
+	type sliceAndField struct {
+		X int    `json:"x"`
+		L []elem `json:"l"`
+	}
+	testSuites := []struct {
+		title  string
+		config interface{}
+		part   string
+		result string
+		err    string
+	}{
+		{
+			title:  "index 0",
+			config: slice{},
+			part:   "K_L_0_X",
+			result: "K",
+		},
+		{
+			title:  "index other than 0",
+			config: slice{},
+			part:   "K_L_1_X",
+			result: "K",
+		},
+		{
+			title:  "index with several digits",
+			config: slice{},
+			part:   "K_L_12_X",
+			result: "K",
+		},
+		{
+			title:  "not an index",
+			config: slice{},
+			part:   "K_L_A_X",
+			result: "",
+		},
+		{
+			title:  "index written differently than the decoder does",
+			config: slice{},
+			part:   "K_L_01_X",
+			result: "",
+		},
+		{
+			title:  "index other than 0 followed by a field of the value",
+			config: sliceAndField{},
+			// it can be the field X of the key "K_L_1", or the field X of the second element of L for the key "K".
+			part: "K_L_1_X",
+			err:  "too many possibilities available when choosing the key 'K'",
+		},
+		{
+			title:  "slice of native type",
+			config: []int{},
+			part:   "K_3",
+			result: "K",
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			r := newRing(reflect.TypeOf(test.config), defaultTagSupported)
+			prefix, err := guessPrefix(strings.Split(test.part, "_"), r)
+			if test.err != "" {
+				assert.EqualError(t, err, test.err)
+				return
+			}
 			assert.NoError(t, err)
 			assert.Equal(t, test.result, prefix)
 		})
