@@ -831,6 +831,19 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err:    strconv.ErrRange,
 		},
 		{
+			title:  "uint8 negative with spaces around it",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": " -1 "},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 negative zero",
+			config: &struct{ A uint8 }{},
+			// -0 is not a negative number, but like strconv.ParseUint, a number without a sign is expected.
+			env: map[string]string{"NUM_A": "-0"},
+			err: strconv.ErrSyntax,
+		},
+		{
 			title:  "uint8 not a number",
 			config: &struct{ A uint8 }{},
 			env:    map[string]string{"NUM_A": "-a"},

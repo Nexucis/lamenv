@@ -53,7 +53,8 @@ type Marshaler interface {
 // If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
 //
 // A number that doesn't fit in its field, like 300 for an int8 or -1 for a uint, returns an error wrapping strconv.ErrRange.
-// It doesn't apply to a time.Duration, parsed by time.ParseDuration, which returns its own error.
+// It doesn't apply to a time.Duration, parsed by time.ParseDuration, which returns its own error,
+// nor to the fields of type uintptr, complex64 and complex128, which are not decoded.
 //
 // Note: When using a map, it's possible for the Unmarshal method to fail because it's finding multiple way to unmarshal
 // the same environment variable for different field in the struct (that could be at different depth).
