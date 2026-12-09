@@ -692,13 +692,18 @@ func TestUnmarshal(t *testing.T) {
 
 func TestUnmarshalNumberRange(t *testing.T) {
 	type limits struct {
+		I   int
 		I8  int8
 		I16 int16
 		I32 int32
+		I64 int64
+		U   uint
 		U8  uint8
 		U16 uint16
 		U32 uint32
+		U64 uint64
 		F32 float32
+		F64 float64
 	}
 	testSuites := []struct {
 		title  string
@@ -711,44 +716,64 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			title:  "lower limits of each type",
 			config: &limits{},
 			env: map[string]string{
+				"NUM_I":   strconv.Itoa(math.MinInt),
 				"NUM_I8":  "-128",
 				"NUM_I16": "-32768",
 				"NUM_I32": "-2147483648",
+				"NUM_I64": "-9223372036854775808",
+				"NUM_U":   "0",
 				"NUM_U8":  "0",
 				"NUM_U16": "0",
 				"NUM_U32": "0",
+				"NUM_U64": "0",
 				"NUM_F32": "-3.4028235e38",
+				"NUM_F64": "-1.7976931348623157e308",
 			},
 			result: &limits{
+				I:   math.MinInt,
 				I8:  math.MinInt8,
 				I16: math.MinInt16,
 				I32: math.MinInt32,
+				I64: math.MinInt64,
+				U:   0,
 				U8:  0,
 				U16: 0,
 				U32: 0,
+				U64: 0,
 				F32: -math.MaxFloat32,
+				F64: -math.MaxFloat64,
 			},
 		},
 		{
 			title:  "upper limits of each type",
 			config: &limits{},
 			env: map[string]string{
+				"NUM_I":   strconv.Itoa(math.MaxInt),
 				"NUM_I8":  "127",
 				"NUM_I16": "32767",
 				"NUM_I32": "2147483647",
+				"NUM_I64": "9223372036854775807",
+				"NUM_U":   strconv.FormatUint(math.MaxUint, 10),
 				"NUM_U8":  "255",
 				"NUM_U16": "65535",
 				"NUM_U32": "4294967295",
+				"NUM_U64": "18446744073709551615",
 				"NUM_F32": "3.4028235e38",
+				"NUM_F64": "1.7976931348623157e308",
 			},
 			result: &limits{
+				I:   math.MaxInt,
 				I8:  math.MaxInt8,
 				I16: math.MaxInt16,
 				I32: math.MaxInt32,
+				I64: math.MaxInt64,
+				U:   math.MaxUint,
 				U8:  math.MaxUint8,
 				U16: math.MaxUint16,
 				U32: math.MaxUint32,
+				U64: math.MaxUint64,
 				F32: math.MaxFloat32,
+				F64: math.MaxFloat64,
 			},
 		},
 		{
@@ -792,6 +817,24 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			config: &struct{ A uint8 }{},
 			env:    map[string]string{"NUM_A": "256"},
 			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 negative",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "-1"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint64 negative beyond the range of an int64",
+			config: &struct{ A uint64 }{},
+			env:    map[string]string{"NUM_A": "-99999999999999999999"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 not a number",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "-a"},
+			err:    strconv.ErrSyntax,
 		},
 		{
 			title:  "uint16 too big",

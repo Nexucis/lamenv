@@ -2,6 +2,7 @@ package lamenv
 
 import (
 	"encoding"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -148,12 +149,24 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 }
 
 func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
-	i, err := strconv.ParseUint(strings.TrimSpace(input), 10, v.Type().Bits())
+	s := strings.TrimSpace(input)
+	i, err := strconv.ParseUint(s, 10, v.Type().Bits())
 	if err != nil {
+		if isNegativeInteger(s) {
+			// ParseUint returns a syntax error for a negative number, while it is a number out of the range of the field.
+			return &strconv.NumError{Func: "ParseUint", Num: s, Err: strconv.ErrRange}
+		}
 		return err
 	}
 	v.SetUint(i)
 	return nil
+}
+
+// isNegativeInteger returns true if s is a negative integer, including one too small for an int64.
+func isNegativeInteger(s string) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	isInteger := err == nil || errors.Is(err, strconv.ErrRange)
+	return isInteger && n < 0
 }
 
 func (l *Lamenv) decodeFloat(v reflect.Value, input string) error {
