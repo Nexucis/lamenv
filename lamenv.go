@@ -41,8 +41,9 @@ type Marshaler interface {
 // Unmarshal is looking at the object to guess which environment variable is matching.
 //
 // Maps and pointers (to a struct, string, int, etc) are accepted as object.
-// If an internal pointer within a struct is not initialized,
-// the lamenv package will initialize it if necessary for unmarshalling the provided data.
+// A nil pointer within a struct is initialized, even when no environment variable is decoded into it,
+// except for a field with the omitempty option when no variable is found for it,
+// and for a self-referencing type (see below).
 // The object parameter must not be nil.
 // The parts can be used to inject a prefix of the environment variable
 //
