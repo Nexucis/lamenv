@@ -1145,3 +1145,64 @@ func TestLamenv_OverrideTagSupport(t *testing.T) {
 	lam.OverrideTagSupport("env")
 	assert.Equal(t, []string{"env"}, lam.tagSupports)
 }
+
+func TestLamenv_UnmarshalSeveralTimes(t *testing.T) {
+	type value struct {
+		X int `json:"x"`
+	}
+	t.Setenv("TWICE_K_X", "1")
+	l := New()
+	for i := 1; i <= 2; i++ {
+		c := map[string]value{}
+		assert.NoError(t, l.Unmarshal(&c, []string{"TWICE"}))
+		// Before the fix, the second call didn't see the variable, since the first call read it.
+		assert.Equal(t, map[string]value{"k": {X: 1}}, c, "call %d", i)
+	}
+}
+
+func TestLamenv_UnmarshalVariableSetAfterNew(t *testing.T) {
+	l := New()
+	// Before the fix, a map only saw the variables set when New was called.
+	t.Setenv("LATE_K_X", "1")
+	c := map[string]struct {
+		X int `json:"x"`
+	}{}
+	assert.NoError(t, l.Unmarshal(&c, []string{"LATE"}))
+	assert.Equal(t, 1, c["k"].X)
+}
+
+// reentrantLamenv is the Lamenv that reentrantField uses to decode its node.
+var reentrantLamenv *Lamenv
+
+type reentrantNode struct {
+	Value string `json:"value"`
+}
+
+// reentrantField implements Unmarshaler by calling the method Unmarshal of the Lamenv decoding the struct holding it.
+type reentrantField struct {
+	N reentrantNode
+}
+
+func (r *reentrantField) UnmarshalEnv(parts []string) error {
+	return reentrantLamenv.Unmarshal(&r.N, parts)
+}
+
+func TestLamenv_UnmarshalFromUnmarshaler(t *testing.T) {
+	type value struct {
+		MA struct {
+			X int `json:"x"`
+		} `json:"m_a"`
+		R reentrantField `json:"r"`
+		M map[string]int `json:"m"`
+	}
+	t.Setenv("REENTRANT_M_A_X", "1")
+	t.Setenv("REENTRANT_R_VALUE", "v")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	assert.Equal(t, 1, v.MA.X)
+	assert.Equal(t, "v", v.R.N.Value)
+	// The call made by reentrantField goes on with the variables not read yet,
+	// so the map doesn't see REENTRANT_M_A_X, read by the field m_a before.
+	assert.Empty(t, v.M)
+}

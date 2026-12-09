@@ -106,6 +106,9 @@ func Marshal(object interface{}, parts []string) error {
 
 // Lamenv is the exported struct of the package that can be used to fine-tune the way to unmarshall the different struct.
 type Lamenv struct {
+	// unmarshalling is the number of calls to the method Unmarshal in progress.
+	// It is more than one when a type implementing Unmarshaler calls the method Unmarshal of the same Lamenv.
+	unmarshalling int
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
@@ -120,6 +123,28 @@ type Lamenv struct {
 // New is the method to use to initialize the struct Lamenv.
 // The struct can then be fine tuned using the appropriate exported method.
 func New() *Lamenv {
+	return &Lamenv{
+		tagSupports: []string{
+			"yaml", "json", "mapstructure",
+		},
+	}
+}
+
+// Unmarshal reads the object to guess and find the appropriate environment variable to use for the decoding.
+// Once the environment variable matching the field looked is found, it will unmarshall the value and the set the field with it.
+func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
+	if l.unmarshalling == 0 {
+		// Each call starts with every environment variable as not read, whatever an earlier call read.
+		// A call made during the decoding, by a type implementing Unmarshaler, goes on with the variables not read yet.
+		l.env = environ()
+	}
+	l.unmarshalling++
+	defer func() { l.unmarshalling-- }()
+	return l.decode(reflect.ValueOf(object), parts)
+}
+
+// environ returns the names of the environment variables.
+func environ() map[string]bool {
 	env := make(map[string]bool)
 	for _, e := range os.Environ() {
 		envSplit := strings.SplitN(e, "=", 2)
@@ -128,18 +153,7 @@ func New() *Lamenv {
 		}
 		env[envSplit[0]] = true
 	}
-	return &Lamenv{
-		tagSupports: []string{
-			"yaml", "json", "mapstructure",
-		},
-		env: env,
-	}
-}
-
-// Unmarshal reads the object to guess and find the appropriate environment variable to use for the decoding.
-// Once the environment variable matching the field looked is found, it will unmarshall the value and the set the field with it.
-func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
-	return l.decode(reflect.ValueOf(object), parts)
+	return env
 }
 
 func (l *Lamenv) Marshal(object interface{}, parts []string) error {
