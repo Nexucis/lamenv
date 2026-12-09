@@ -18,8 +18,9 @@ const (
 	deadLeaf
 )
 
-// sliceIndex is the value standing for the index of a slice element. It matches any index.
-const sliceIndex = "*"
+// sliceIndex is the token standing for the index of a slice element in the value of a ring. It matches any index.
+// It contains lowercase letters, so it can't be confused with the name of a field, which is uppercased.
+const sliceIndex = "<index>"
 
 // ring will represent the struct hold by reflect.Type
 type ring struct {
@@ -146,18 +147,15 @@ func guessPrefix(parts []string, r *ring) (string, error) {
 	if r.kind == leaf {
 		if len(r.value) == 0 {
 			return strings.Join(parts, "_"), nil
-		} else {
-			prefixes := findPrefixes(parts, 0, r.value)
-			if len(prefixes) == 0 {
-				return "", nil
-			}
-			for _, prefix := range prefixes {
-				if prefix.startPos+1 == len(parts) {
-					return prefix.value, nil
-				}
-			}
-			return "", fmt.Errorf("too many possible prefix for the leaf with the value %s", r.value)
 		}
+		for _, prefix := range findPrefixes(parts, 0, r.value) {
+			// since it's a leaf, the value of the ring must end with the parts.
+			if prefix.endPos+1 == len(parts) {
+				return prefix.value, nil
+			}
+		}
+		// the parts don't end with the value of the ring, so they don't match the value of the map.
+		return "", nil
 	}
 	// here we have to make a bfs (breadth-first search) into the tree that would stop once it doesn't find any child that has an empty value.
 	return bfs(parts, r)

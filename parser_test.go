@@ -37,7 +37,7 @@ func TestNew(t *testing.T) {
 			config: []string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "*",
+				value:    sliceIndex,
 				children: nil,
 			},
 		},
@@ -46,7 +46,7 @@ func TestNew(t *testing.T) {
 			config: [1]string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "*",
+				value:    sliceIndex,
 				children: nil,
 			},
 		},
@@ -90,12 +90,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_*",
+						value:    "SLICE_" + sliceIndex,
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_*",
+						value:    "ARRAY_" + sliceIndex,
 						children: nil,
 					},
 					{
@@ -118,7 +118,7 @@ func TestNew(t *testing.T) {
 			}{},
 			result: &ring{
 				kind:  root,
-				value: "*",
+				value: sliceIndex,
 				children: []*ring{
 					{
 						kind:     leaf,
@@ -137,12 +137,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_*",
+						value:    "SLICE_" + sliceIndex,
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_*",
+						value:    "ARRAY_" + sliceIndex,
 						children: nil,
 					},
 					{
@@ -234,11 +234,11 @@ func TestNew(t *testing.T) {
 										children: []*ring{
 											{
 												kind:  node,
-												value: "SLICE_*",
+												value: "SLICE_" + sliceIndex,
 												children: []*ring{
 													{
 														kind:  node,
-														value: "ARRAY_*",
+														value: "ARRAY_" + sliceIndex,
 														children: []*ring{
 															{
 																kind:     deadLeaf,
@@ -268,7 +268,7 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "*",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:     leaf,
@@ -393,7 +393,7 @@ func TestPathPossibility(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:     leaf,
@@ -432,7 +432,7 @@ func TestPathPossibility(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:  node,
@@ -532,7 +532,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 2",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_0",
@@ -542,7 +542,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 3",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_b_c_d_0",
@@ -552,7 +552,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 4",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_b_0_0_0",
@@ -628,6 +628,40 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 			config: []int{},
 			part:   "K_3",
 			result: "K",
+		},
+		{
+			title:  "negative index",
+			config: slice{},
+			part:   "K_L_-1_X",
+			result: "",
+		},
+		{
+			title:  "slice of native type followed by another part",
+			config: []string{},
+			part:   "API_2_URL",
+			result: "",
+		},
+		{
+			title:  "slice of slices of native type",
+			config: [][]int{},
+			part:   "K_0_1",
+			result: "K",
+		},
+		{
+			title: "field named *",
+			config: struct {
+				Star int `json:"*"`
+			}{},
+			part:   "K_*",
+			result: "K",
+		},
+		{
+			title: "field named * and an index",
+			config: struct {
+				Star int `json:"*"`
+			}{},
+			part:   "K_0",
+			result: "",
 		},
 	}
 	for _, test := range testSuites {
