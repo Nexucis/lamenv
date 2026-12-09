@@ -49,6 +49,37 @@ func (s *envString) UnmarshalEnv(parts []string) error {
 	return nil
 }
 
+// The inline fields of these structs are decoded with the name of the struct.
+type inlinedDate struct {
+	At time.Time `json:"at,inline"`
+}
+
+type squashedEnvString struct {
+	Value envString `mapstructure:",squash"`
+}
+
+type inlinedRange struct {
+	Range inlinedDate `json:"range,inline"`
+}
+
+// hiddenDate has an inline field reading the name of the struct, but it is not exported.
+type hiddenDate struct {
+	At time.Time `json:"at,inline"`
+}
+
+// proxyWithIgnoredInline has inline fields that are not decoded, so they read no variable.
+type proxyWithIgnoredInline struct {
+	hiddenDate `mapstructure:",squash"`
+	Ignored    time.Time `mapstructure:"-,squash"`
+	URL        string    `json:"url"`
+}
+
+// selfInlined is inlined into itself.
+type selfInlined struct {
+	Self *selfInlined `json:"self,inline"`
+	Name string       `json:"name"`
+}
+
 // envAndTextString implements both Unmarshaler and encoding.TextUnmarshaler.
 // Unmarshaler has the priority, so it is decoded from the variable <prefix>_VALUE.
 type envAndTextString string
@@ -661,6 +692,7 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{
 			title: "time.Duration",
+			parts: []string{"DURATION"},
 			config: &struct {
 				A time.Duration
 				B *time.Duration
@@ -670,8 +702,8 @@ func TestUnmarshal(t *testing.T) {
 				F *time.Duration `mapstructure:"f,omitempty"`
 			}{},
 			env: map[string]string{
-				"A": "60s",
-				"B": "3h",
+				"DURATION_A": "60s",
+				"DURATION_B": "3h",
 			},
 			result: &struct {
 				A time.Duration
@@ -686,7 +718,7 @@ func TestUnmarshal(t *testing.T) {
 				C: durationEmpty,
 				D: &durationEmpty,
 				E: durationEmpty,
-				// F is omitempty and no environment variable F exists, so the pointer is not initialized.
+				// F is omitempty and no environment variable DURATION_F exists, so the pointer is not initialized.
 				F: nil,
 			},
 		},
@@ -972,6 +1004,77 @@ func TestUnmarshal(t *testing.T) {
 			}{
 				Custom: func() *envAndTextString { v := envAndTextString("x"); return &v }(),
 			},
+		},
+		{
+			title: "omitempty decodes a slice of struct from the variables of its first element",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Servers []struct {
+					Name string `json:"name"`
+				} `json:"servers,omitempty"`
+			}{},
+			env: map[string]string{
+				// no variable is named after the first element, only after its fields.
+				"PREFIX_MATCH_SERVERS_0_NAME": "a",
+			},
+			result: &struct {
+				Servers []struct {
+					Name string `json:"name"`
+				} `json:"servers,omitempty"`
+			}{
+				Servers: []struct {
+					Name string `json:"name"`
+				}{{Name: "a"}},
+			},
+		},
+		{
+			title: "omitempty decodes a struct from the variable read by its inline fields",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date   *inlinedDate       `json:"date,omitempty"`
+				Custom *squashedEnvString `json:"custom,omitempty"`
+				Window *inlinedRange      `json:"window,omitempty"`
+			}{},
+			env: map[string]string{
+				// the inline fields are decoded with the name of their struct, so they read these variables.
+				"PREFIX_MATCH_DATE":   "2026-01-02T03:04:05Z",
+				"PREFIX_MATCH_CUSTOM": "x",
+				"PREFIX_MATCH_WINDOW": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date   *inlinedDate       `json:"date,omitempty"`
+				Custom *squashedEnvString `json:"custom,omitempty"`
+				Window *inlinedRange      `json:"window,omitempty"`
+			}{
+				Date:   &inlinedDate{At: date20260102},
+				Custom: &squashedEnvString{Value: "x"},
+				Window: &inlinedRange{Range: inlinedDate{At: date20260102}},
+			},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct when no decoded inline field reads it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PROXY": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a struct inlined into itself",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Node *selfInlined `json:"node,omitempty"`
+			}{},
+			// looking for a variable read by the inline fields must stop, as no variable exists.
+			env: map[string]string{},
+			result: &struct {
+				Node *selfInlined `json:"node,omitempty"`
+			}{},
 		},
 	}
 	for _, test := range testSuites {

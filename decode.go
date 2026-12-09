@@ -217,7 +217,7 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 				}
 				continue
 			}
-			if containStr(tags, omitempty) && !hasVariable(fieldType.Type, append(parts, fieldName)) {
+			if containStr(tags, omitempty) && !l.hasVariable(fieldType.Type, append(parts, fieldName), nil) {
 				// no environment variable can be decoded into the field, so it is left as it is.
 				continue
 			}
@@ -240,13 +240,17 @@ var (
 // named after the parts. It follows the way the method decode reads each type:
 //   - a native type, or a type implementing encoding.TextUnmarshaler, reads the variable named after the parts;
 //   - a slice reads its elements from the index 0, and stops at the first missing one;
-//   - a type implementing Unmarshaler can read the variable named after the parts, or the ones starting with them;
-//   - a struct or a map reads the variables starting with the parts followed by an underscore.
+//   - a type implementing Unmarshaler can read the variable named after the parts,
+//     or the ones starting with them followed by an underscore;
+//   - a struct or a map reads the variables starting with the parts followed by an underscore;
+//   - a struct also reads what its inline (or squash) fields read, since they are decoded with the same parts.
 //
 // For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
 // hasVariable then returns true, while nothing is decoded into the value.
 // A pointer is considered like the type it points to, as it is the case in the method decode.
-func hasVariable(t reflect.Type, parts []string) bool {
+// checked contains the struct types whose inline fields are already checked, so that a struct inlined into itself
+// is checked once. It can be nil.
+func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -259,11 +263,40 @@ func hasVariable(t reflect.Type, parts []string) bool {
 		return exist
 	case t.Kind() == reflect.Slice:
 		return contains(append(parts, "0"))
-	case t.Kind() == reflect.Map || t.Kind() == reflect.Struct:
+	case t.Kind() == reflect.Map:
 		return containsPrefix(parts)
+	case t.Kind() == reflect.Struct:
+		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
 	}
 	_, _, exist := lookupEnv(parts)
 	return exist
+}
+
+// inlineHasVariable returns true when an environment variable can be decoded into one of the inline (or squash) fields
+// of the struct type t, which the method decodeStruct decodes with the parts of the struct.
+func (l *Lamenv) inlineHasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
+	if checked[t] {
+		return false
+	}
+	if checked == nil {
+		checked = make(map[reflect.Type]bool)
+	}
+	checked[t] = true
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if len(field.PkgPath) > 0 {
+			// like in the method decodeStruct, a field not exported is not decoded.
+			continue
+		}
+		tags, ok := l.lookupTag(field.Tag)
+		if !ok || tags[0] == "-" || (!containStr(tags[1:], squash) && !containStr(tags[1:], inline)) {
+			continue
+		}
+		if l.hasVariable(field.Type, parts, checked) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
