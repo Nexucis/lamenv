@@ -653,6 +653,35 @@ func TestGuessPrefix(t *testing.T) {
 			part:   "a_m_x",
 			result: "a",
 		},
+		{
+			title: "no path",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+					{
+						kind:  leaf,
+						value: "b",
+					},
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// a has no field y, b is not at the end, and nothing comes after m: the variable matches no key.
+			part:   "k_a_y_b_m",
+			result: "",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {

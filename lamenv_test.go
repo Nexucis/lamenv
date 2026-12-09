@@ -615,7 +615,7 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
-			title: "map of struct with a field named like a sibling field",
+			title: "map of struct with a key ending with the name of another field",
 			parts: []string{"SIBLING"},
 			config: &struct {
 				Map map[string]struct {

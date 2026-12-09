@@ -172,9 +172,8 @@ func bfs(parts []string, r *ring) (string, error) {
 					if paths > 1 {
 						return "", fmt.Errorf("too many possibilities available when choosing the key '%s'", prefix.value)
 					}
-					if paths == 1 {
-						result = prefix.value
-					}
+					// this prefix leads to the only path found so far.
+					result = prefix.value
 				}
 			}
 		case deadLeaf:
@@ -186,9 +185,8 @@ func bfs(parts []string, r *ring) (string, error) {
 					if paths > 1 {
 						return "", fmt.Errorf("too many possibilities available when choosing the key '%s'", prefix.value)
 					}
-					if paths == 1 {
-						result = prefix.value
-					}
+					// this prefix leads to the only path found so far.
+					result = prefix.value
 				}
 			}
 		default:
