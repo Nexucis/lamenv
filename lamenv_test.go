@@ -105,6 +105,17 @@ func TestUnmarshalWithOverriding(t *testing.T) {
 
 }
 
+// mutualA and mutualB reference each other.
+type mutualA struct {
+	B *mutualB `json:"b"`
+	X int      `json:"x"`
+}
+
+type mutualB struct {
+	A *mutualA `json:"a"`
+	Y int      `json:"y"`
+}
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -118,6 +129,20 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		Value string `json:"value"`
 		Left  *tree  `json:"left"`
 		Right *tree  `json:"right"`
+	}
+	type sliceNode struct {
+		Value    string      `json:"value"`
+		Children []sliceNode `json:"children"`
+	}
+	type entry struct {
+		Entry *mutualA `json:"entry"`
+	}
+	// the name of the field AA starts with the name of the field A,
+	// so a variable crossing the cycle n times can be split in a number of ways growing exponentially with n.
+	type concatNode struct {
+		A  *concatNode `json:"a"`
+		AA *concatNode `json:"a_a"`
+		X  int         `json:"x"`
 	}
 
 	testSuites := []struct {
@@ -185,23 +210,77 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			},
 			result: &tree{Left: &tree{Value: "l"}},
 		},
+		{
+			title:  "pointer to another type pointing back without any environment variable",
+			config: &mutualA{},
+			// the pointer to another type is initialized, but not the pointer back to the first type.
+			result: &mutualA{B: &mutualB{}},
+		},
+		{
+			title:  "pointer to another type pointing back",
+			config: &mutualA{},
+			env: map[string]string{
+				"REC_B_A_B_A_X": "7",
+			},
+			result: &mutualA{B: &mutualB{A: &mutualA{B: &mutualB{A: &mutualA{X: 7}}}}},
+		},
+		{
+			title:  "slice of the same type",
+			config: &sliceNode{},
+			env: map[string]string{
+				"REC_VALUE":                       "a",
+				"REC_CHILDREN_0_VALUE":            "b",
+				"REC_CHILDREN_0_CHILDREN_0_VALUE": "c",
+				"REC_CHILDREN_0_CHILDREN_1_VALUE": "d",
+				"REC_CHILDREN_1_VALUE":            "e",
+			},
+			result: &sliceNode{
+				Value: "a",
+				Children: []sliceNode{
+					{Value: "b", Children: []sliceNode{{Value: "c"}, {Value: "d"}}},
+					{Value: "e"},
+				},
+			},
+		},
+		{
+			title: "map of a type pointing to another type pointing back",
+			config: &struct {
+				M map[string]entry `json:"m"`
+			}{},
+			env: map[string]string{
+				// the field X can only be reached through the pointer back to mutualA.
+				"REC_M_K_ENTRY_B_A_X": "7",
+			},
+			result: &struct {
+				M map[string]entry `json:"m"`
+			}{
+				M: map[string]entry{"k": {Entry: &mutualA{B: &mutualB{A: &mutualA{X: 7}}}}},
+			},
+		},
+		{
+			title: "map with a variable crossing a cycle many times",
+			config: &struct {
+				M map[string]concatNode `json:"m"`
+			}{},
+			env: map[string]string{
+				"REC_M_K_" + strings.Repeat("A_", 60) + "UNKNOWN": "1",
+			},
+			result: &struct {
+				M map[string]concatNode `json:"m"`
+			}{
+				M: map[string]concatNode{},
+			},
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
 			for k, v := range test.env {
 				t.Setenv(k, v)
 			}
-			done := make(chan error, 1)
-			go func() {
-				done <- Unmarshal(test.config, []string{"REC"})
-			}()
-			select {
-			case err := <-done:
-				assert.NoError(t, err)
-				assert.Equal(t, test.result, test.config)
-			case <-time.After(5 * time.Second):
-				t.Fatal("Unmarshal did not return: infinite recursion on a self-referencing type")
-			}
+			// Before the fix, Unmarshal never returned, and the test binary failed with a stack overflow or a timeout.
+			err := Unmarshal(test.config, []string{"REC"})
+			assert.NoError(t, err)
+			assert.Equal(t, test.result, test.config)
 		})
 	}
 }

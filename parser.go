@@ -257,19 +257,64 @@ func bfs(parts []string, r *ring) (string, error) {
 	return result, nil
 }
 
-// pathPossibility will return the number of possible path depending of the available tree and the given parts
+// pathPossibility will add to result the number of possible path depending of the available tree and the given parts.
+// The number added is capped to 2, since it's enough to know there are several possible paths.
 func pathPossibility(parts []string, pos int, r *ring, result *uint64) {
+	c := &pathCounter{
+		parts:  parts,
+		counts: make(map[pathStart]uint64),
+	}
+	*result = *result + c.count(pos, r)
+}
+
+// pathStart is a ring associated to the position in the parts where the ring has to match.
+type pathStart struct {
+	r   *ring
+	pos int
+}
+
+// pathCounter counts the possible paths matching the parts.
+// With a self-referencing type, the same ring can be reached at the same position through a number of paths
+// growing exponentially with the number of parts. So the number of paths from a ring at a position is only calculated once.
+type pathCounter struct {
+	parts  []string
+	counts map[pathStart]uint64
+}
+
+func (c *pathCounter) count(pos int, r *ring) uint64 {
+	start := pathStart{r: r, pos: pos}
+	if n, ok := c.counts[start]; ok {
+		return n
+	}
+	n := c.countFrom(pos, r)
+	c.counts[start] = n
+	return n
+}
+
+func (c *pathCounter) countChildren(pos int, r *ring) uint64 {
+	var n uint64
+	for _, child := range r.children {
+		n += c.count(pos, child)
+		if n > 1 {
+			return 2
+		}
+	}
+	return n
+}
+
+func (c *pathCounter) countFrom(pos int, r *ring) uint64 {
+	parts := c.parts
 	if len(r.value) > 0 {
 		if pos >= len(parts) {
 			// we are outside of the given parts, so it means there is no path that is matching the given parts
-			return
+			return 0
 		}
 		// here we have to determinate if value is a concatenation of multiple value of parts
 		// If it's not the case, then the path doesn't exist
 		matched, p := consumePart(parts, pos, r.value)
 		if !matched {
 			// as the value doesn't match any aggregation, then the path doesn't exist
-			return
+			return 0
 		}
 		pos = p
 		switch r.kind {
@@ -278,38 +323,33 @@ func pathPossibility(parts []string, pos int, r *ring, result *uint64) {
 			// If you have a map for example, then that means it requires at least one key to set, so at least one more value in the parts.
 			// So if the position +1 exceed the size of the parts, then there is no remaining key for the value of the map.
 			if pos+1 < len(parts) {
-				*result = *result + 1
+				return 1
 			}
 		case leaf:
 			// if it is a leaf, then the path exists only if the parts are totally consumed
 			if pos+1 == len(parts) {
-				*result = *result + 1
+				return 1
 			}
 		case node,
 			nodeSquashed:
 			// if it is a node, then we just have to increase the position and restart the calculation for each child
-			for _, child := range r.children {
-				pathPossibility(parts, pos+1, child, result)
-			}
+			return c.countChildren(pos+1, r)
 		}
-	} else {
-		switch r.kind {
-		case deadLeaf:
-			// so the value is empty and it is a deadLeaf. Which means it doesn't matter what is the remaining parts, the path exists.
-			*result = *result + 1
-		case leaf:
-			// here the path exists only if we reached the end of the parts, since it means that the value would come from the parent ring
-			if pos == len(parts) {
-				*result = *result + 1
-			}
-		case nodeSquashed:
-			// here we just have to ignore the current ring and move to the next one without increasing the position
-			for _, child := range r.children {
-				pathPossibility(parts, pos, child, result)
-			}
-		case node:
-			// at this point, this case cannot exist, so it's better to say there is no path that would match this possibility
-			return
-		}
+		return 0
 	}
+	switch r.kind {
+	case deadLeaf:
+		// so the value is empty and it is a deadLeaf. Which means it doesn't matter what is the remaining parts, the path exists.
+		return 1
+	case leaf:
+		// here the path exists only if we reached the end of the parts, since it means that the value would come from the parent ring
+		if pos == len(parts) {
+			return 1
+		}
+	case nodeSquashed:
+		// here we just have to ignore the current ring and move to the next one without increasing the position
+		return c.countChildren(pos, r)
+	}
+	// a node without value cannot exist at this point, so it's better to say there is no path that would match this possibility
+	return 0
 }
