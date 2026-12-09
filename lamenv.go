@@ -45,6 +45,9 @@ type Marshaler interface {
 // the lamenv package will initialize it if necessary for unmarshalling the provided data.
 // For a self-referencing type (like a linked list or a tree), a nested value of the same type
 // is only initialized when at least one environment variable starts with its prefix.
+// When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
+// the prefix is only decoded through the first one. If an environment variable is read through it,
+// Unmarshal returns an error, since the variable can be read through the other fields too.
 // The object parameter must not be nil.
 // The parts can be used to inject a prefix of the environment variable
 //
@@ -117,9 +120,9 @@ type Lamenv struct {
 	// It will be useful when a map is involved in order to not parse every possible variable
 	// but only the one that are still not used.
 	env map[string]bool
-	// decoding contains the struct types currently being decoded, associated to the number of parts used to decode them.
+	// decoding contains the struct types currently being decoded.
 	// It is used to stop the recursion on a self-referencing type, like a linked list or a tree.
-	decoding map[reflect.Type]int
+	decoding map[reflect.Type]*structDecoding
 }
 
 // New is the method to use to initialize the struct Lamenv.

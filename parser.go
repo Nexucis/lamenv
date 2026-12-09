@@ -29,14 +29,13 @@ func newRing(t reflect.Type, tag []string) *ring {
 		kind: root,
 	}
 	b := &ringBuilder{
-		tag:  tag,
-		path: make(map[reflect.Type]structOnPath),
+		tag:   tag,
+		built: make(map[reflect.Type][]builtStruct),
 	}
-	b.build(root, t, 0)
-	// A ring referencing a struct type already built higher in the tree shares the children of the ring built for this type.
-	// It can only be done once the tree is complete, otherwise the children would be partial.
-	for _, c := range b.cycles {
-		c.from.children = c.to.children
+	b.build(root, t, nil)
+	// The children of a ring can only be shared once the tree is complete, otherwise they would be partial.
+	for _, s := range b.shared {
+		s.from.children = s.to.children
 	}
 	return root
 }
@@ -44,30 +43,34 @@ func newRing(t reflect.Type, tag []string) *ring {
 // ringBuilder builds the ring representing a type.
 type ringBuilder struct {
 	tag []string
-	// path contains the struct types being built between the root and the current ring.
-	// It is used to detect a self-referencing type, which would otherwise lead to an infinite recursion.
-	path map[reflect.Type]structOnPath
-	// cycles contains the rings referencing a struct type already built higher in the tree.
-	cycles []cycle
+	// built contains the rings built for each struct type.
+	// They are used to stop the recursion on a self-referencing type.
+	built map[reflect.Type][]builtStruct
+	// shared contains the rings sharing the children of a ring built for the same struct type.
+	shared []sharedChildren
 }
 
-type structOnPath struct {
+// builtStruct is a ring built for a struct type.
+type builtStruct struct {
 	r *ring
-	// depth is the number of rings with a value between the root and r (included).
-	depth int
+	// inlined contains the struct types inlined one into the other since the last ring with a value, before this one.
+	// The children of the ring depend on them, since a struct type inlined into itself is left without children.
+	inlined []reflect.Type
 }
 
-type cycle struct {
+// sharedChildren is a ring sharing the children of the ring built for the same struct type,
+// with the same struct types inlined before it.
+type sharedChildren struct {
 	from *ring
 	to   *ring
 }
 
 // build fills the ring r with the structure of the type t.
-// depth is the number of rings with a value between the root and the parent of r (included).
-func (b *ringBuilder) build(r *ring, t reflect.Type, depth int) {
+// inlined contains the struct types inlined one into the other since the last ring with a value.
+func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 	switch t.Kind() {
 	case reflect.Ptr:
-		b.build(r, t.Elem(), depth)
+		b.build(r, t.Elem(), inlined)
 	case reflect.Slice,
 		reflect.Array:
 		if len(r.value) > 0 {
@@ -75,23 +78,27 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, depth int) {
 		} else {
 			r.value = "0"
 		}
-		b.build(r, t.Elem(), depth)
+		b.build(r, t.Elem(), inlined)
 	case reflect.Struct:
 		if len(r.value) > 0 {
-			depth++
+			// the struct type is not inlined into the previous ones.
+			inlined = nil
 		}
-		if previous, ok := b.path[t]; ok {
-			// The type is referencing itself.
-			// When no value has been added since its previous occurrence (i.e. it is inlined into itself),
-			// the ring doesn't bring anything new, so it is left without children.
-			// Otherwise, it shares the children of the previous occurrence once the tree is complete.
-			if previous.depth < depth {
-				b.cycles = append(b.cycles, cycle{from: r, to: previous.r})
-			}
+		if containsType(inlined, t) {
+			// The struct type is inlined into itself: the ring doesn't bring anything new, so it is left without children.
 			return
 		}
-		b.path[t] = structOnPath{r: r, depth: depth}
-		defer delete(b.path, t)
+		for _, previous := range b.built[t] {
+			if sameTypes(previous.inlined, inlined) {
+				// The ring has the same children as the ring built previously for the struct type.
+				// Sharing them stops the recursion when the struct type is referencing itself.
+				b.shared = append(b.shared, sharedChildren{from: r, to: previous.r})
+				return
+			}
+		}
+		b.built[t] = append(b.built[t], builtStruct{r: r, inlined: inlined})
+		// the full slice expression makes append copy the slice, which is shared with other rings.
+		inlined = append(inlined[:len(inlined):len(inlined)], t)
 		for i := 0; i < t.NumField(); i++ {
 			if len(t.Field(i).PkgPath) > 0 {
 				// the field is not exported, so no need to look at it as we won't be able to set it in a later stage
@@ -119,7 +126,7 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, depth int) {
 				kind:  kind,
 				value: strings.ToUpper(fieldName),
 			}
-			b.build(node, field.Type, depth)
+			b.build(node, field.Type, inlined)
 			r.children = append(r.children, node)
 		}
 	case reflect.Map,
@@ -128,6 +135,30 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, depth int) {
 	default:
 		r.kind = leaf
 	}
+}
+
+// containsType returns true if the type t is in the list types.
+func containsType(types []reflect.Type, t reflect.Type) bool {
+	for _, c := range types {
+		if c == t {
+			return true
+		}
+	}
+	return false
+}
+
+// sameTypes returns true if both lists contain the same types, in any order.
+// None of them contains the same type twice.
+func sameTypes(a []reflect.Type, b []reflect.Type) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, t := range a {
+		if !containsType(b, t) {
+			return false
+		}
+	}
+	return true
 }
 
 type possiblePrefix struct {

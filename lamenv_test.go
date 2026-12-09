@@ -116,6 +116,17 @@ type mutualB struct {
 	Y int      `json:"y"`
 }
 
+// inlineOuter and inlineInner are inlined into each other.
+type inlineOuter struct {
+	In *inlineInner `json:",inline"`
+	X  string       `json:"x"`
+}
+
+type inlineInner struct {
+	Up   *inlineOuter   `json:",inline"`
+	Kids []*inlineInner `json:"kids"`
+}
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -144,12 +155,46 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		AA *concatNode `json:"a_a"`
 		X  int         `json:"x"`
 	}
+	// chainOfA returns a concatNode with n nested values through the field A.
+	chainOfA := func(n int) *concatNode {
+		c := &concatNode{}
+		for i := 0; i < n; i++ {
+			c = &concatNode{A: c}
+		}
+		return c
+	}
+	type point struct {
+		X int `json:"x"`
+		Y int `json:"y"`
+	}
+	type segment struct {
+		From point `json:"from"`
+		To   point `json:"to"`
+	}
+	type inlineWrapper struct {
+		O *inlineOuter `json:"o"`
+	}
+	type mapNode struct {
+		Value string             `json:"value"`
+		Z     interface{}        `json:"z"`
+		M     map[string]mapNode `json:"m"`
+	}
+	// mapAndField leads to the same prefix through the field M with the key "k", and through the field M_K.
+	type mapAndField struct {
+		M     map[string]mapAndField `json:"m"`
+		MK    *mapAndField           `json:"m_k"`
+		Value string                 `json:"value"`
+		Z     interface{}            `json:"z"`
+	}
+	// selfPointer can only point to itself.
+	type selfPointer *selfPointer
 
 	testSuites := []struct {
 		title  string
 		config interface{}
 		env    map[string]string
 		result interface{}
+		err    string
 	}{
 		{
 			title:  "pointer to the same type without any environment variable",
@@ -271,6 +316,112 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				M: map[string]concatNode{},
 			},
 		},
+		{
+			title:  "several fields leading to the same prefix",
+			config: &concatNode{},
+			env: map[string]string{
+				// it can be the field X of the field A of the field A, or the field X of the field A_A.
+				"REC_A_A_X": "1",
+			},
+			err: "the environment variables starting with REC_A_A can be read through several fields of lamenv.concatNode: 'a.a' and 'a_a'",
+		},
+		{
+			title:  "several fields leading to the same prefix after crossing the cycle many times",
+			config: &concatNode{},
+			env: map[string]string{
+				"REC_" + strings.Repeat("A_", 60) + "X": "1",
+			},
+			err: "the environment variables starting with REC_" + strings.Repeat("A_", 59) + "A " +
+				"can be read through several fields of lamenv.concatNode: " +
+				"'" + strings.Repeat("a.", 59) + "a' and '" + strings.Repeat("a.", 58) + "a_a'",
+		},
+		{
+			title:  "several fields leading to the same prefix without reading any variable",
+			config: &concatNode{},
+			env: map[string]string{
+				"REC_" + strings.Repeat("A_", 60) + "UNKNOWN": "1",
+			},
+			// each prefix is only decoded through the field A, which comes first.
+			result: chainOfA(60),
+		},
+		{
+			title: "map of types inlined into each other",
+			config: &struct {
+				M map[string]inlineWrapper `json:"m"`
+			}{},
+			env: map[string]string{
+				// the field X of inlineOuter, inlined into the first element of the field Kids of inlineInner.
+				"REC_M_K_O_KIDS_0_X": "v",
+			},
+			result: &struct {
+				M map[string]inlineWrapper `json:"m"`
+			}{
+				M: map[string]inlineWrapper{
+					"k": {O: &inlineOuter{In: &inlineInner{Kids: []*inlineInner{{Up: &inlineOuter{X: "v"}}}}}},
+				},
+			},
+		},
+		{
+			title: "map of types inlined into each other with nested elements",
+			config: &struct {
+				M map[string]inlineWrapper `json:"m"`
+			}{},
+			env: map[string]string{
+				// it can only be the field X of the first element of the field Kids of the first element.
+				"REC_M_K_O_KIDS_0_KIDS_0_X": "w",
+			},
+			result: &struct {
+				M map[string]inlineWrapper `json:"m"`
+			}{
+				M: map[string]inlineWrapper{
+					"k": {O: &inlineOuter{In: &inlineInner{Kids: []*inlineInner{{
+						// the variable starts with the prefix of Up, so it is initialized.
+						Up:   &inlineOuter{},
+						Kids: []*inlineInner{{Up: &inlineOuter{X: "w"}}},
+					}}}}},
+				},
+			},
+		},
+		{
+			title: "map of a type with several fields of the same type",
+			config: &struct {
+				M map[string]segment `json:"m"`
+			}{},
+			env: map[string]string{
+				"REC_M_K_TO_X": "3",
+			},
+			result: &struct {
+				M map[string]segment `json:"m"`
+			}{
+				M: map[string]segment{"k": {To: point{X: 3}}},
+			},
+		},
+		{
+			title:  "map in a type pointing to itself with a key decoded twice",
+			config: &mapNode{},
+			env: map[string]string{
+				"REC_M_K_VALUE": "v",
+				// it can only be the field Z of the key "k", but nothing is read for a field of type interface{}.
+				// So when it comes after REC_M_K_VALUE, the key "k" is decoded a second time.
+				"REC_M_K_Z_X": "1",
+			},
+			result: &mapNode{M: map[string]mapNode{"k": {Value: "v", M: map[string]mapNode{}}}},
+		},
+		{
+			title:  "map and field leading to the same prefix with a key decoded twice",
+			config: &mapAndField{},
+			env: map[string]string{
+				"REC_M_K_VALUE": "v",
+				// when it comes after REC_M_K_VALUE, the key "k" is decoded a second time without reading anything new.
+				"REC_M_K_Z_X": "1",
+			},
+			err: "the environment variables starting with REC_M_K can be read through several fields of lamenv.mapAndField: 'm.k' and 'm_k'",
+		},
+		{
+			title:  "pointer to itself",
+			config: new(selfPointer),
+			result: new(selfPointer),
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
@@ -279,6 +430,10 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			}
 			// Before the fix, Unmarshal never returned, and the test binary failed with a stack overflow or a timeout.
 			err := Unmarshal(test.config, []string{"REC"})
+			if test.err != "" {
+				assert.EqualError(t, err, test.err)
+				return
+			}
 			assert.NoError(t, err)
 			assert.Equal(t, test.result, test.config)
 		})

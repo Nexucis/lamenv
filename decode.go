@@ -18,8 +18,8 @@ const (
 var durationType = reflect.TypeOf(time.Duration(0))
 
 func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
-	if l.stopRecursion(conf.Type(), parts) {
-		return nil
+	if stop, err := l.stopRecursion(conf.Type(), parts); stop || err != nil {
+		return err
 	}
 	v := conf
 	// ptr will be used to try if the value is implementing the interface Unmarshaler.
@@ -198,41 +198,99 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 	return nil
 }
 
+// structDecoding describes a struct type being decoded.
+type structDecoding struct {
+	// depth is the number of parts used to decode the innermost occurrence of the type.
+	depth int
+	// outermost is the number of parts used to decode the outermost occurrence of the type.
+	outermost int
+	// decoded contains the prefixes decoded with a nested occurrence of the type,
+	// since the outermost occurrence started to be decoded.
+	decoded map[string]decodedPrefix
+}
+
+// decodedPrefix describes how a prefix was decoded with a nested occurrence of a struct type.
+type decodedPrefix struct {
+	// fields is the path of the fields leading to the prefix from the outermost occurrence of the type.
+	fields string
+	// hasRead is true when an environment variable not read before was read to decode the prefix.
+	hasRead bool
+}
+
+// fields returns the path of the fields leading to the parts from the outermost occurrence of the type, like "a.b".
+func (d *structDecoding) fields(parts []string) string {
+	return strings.Join(parts[d.outermost:], ".")
+}
+
 // stopRecursion reports whether decoding a value of type t must be stopped,
 // because t is a struct (or a pointer to a struct) already being decoded higher in the tree.
 // It prevents an infinite recursion on a self-referencing type, like a linked list or a tree.
 // Decoding such a type again is only useful when it consumes at least one more part (i.e. it is not inlined into itself)
 // and when at least one environment variable starts with the given parts.
-func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) bool {
-	for t.Kind() == reflect.Pointer {
+//
+// Several fields can lead to the same parts, like the fields "a.a" and "a_a" both leading to A_A.
+// The parts are only decoded through the first one, otherwise the number of decodings could grow exponentially.
+// It returns an error if an environment variable was read through the first one, since it can be read through the others.
+func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
+	if t.Kind() == reflect.Pointer {
+		// like the method decode, only one pointer is followed.
 		t = t.Elem()
 	}
-	depth, ok := l.decoding[t]
+	d, ok := l.decoding[t]
 	if !ok {
-		return false
+		return false, nil
 	}
-	return len(parts) <= depth || !contains(parts)
+	if len(parts) <= d.depth || !contains(parts) {
+		return true, nil
+	}
+	prefix := buildEnvVariable(parts)
+	previous, ok := d.decoded[prefix]
+	if !ok {
+		return false, nil
+	}
+	fields := d.fields(parts)
+	if previous.fields == fields {
+		// the same field is decoded again, like the value of a map key found by several environment variables.
+		return false, nil
+	}
+	if previous.hasRead {
+		return true, fmt.Errorf("the environment variables starting with %s can be read through several fields of %s: '%s' and '%s'", prefix, t, previous.fields, fields)
+	}
+	return true, nil
 }
 
-// enterStruct records that the struct type t is being decoded with the given number of parts.
+// enterStruct records that the struct type t is being decoded with the given parts.
 // It returns the function to call once the struct is decoded.
-func (l *Lamenv) enterStruct(t reflect.Type, depth int) func() {
-	if l.decoding == nil {
-		l.decoding = make(map[reflect.Type]int)
-	}
-	previous, wasDecoding := l.decoding[t]
-	l.decoding[t] = depth
-	return func() {
-		if wasDecoding {
-			l.decoding[t] = previous
-		} else {
+func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
+	d, ok := l.decoding[t]
+	if !ok {
+		if l.decoding == nil {
+			l.decoding = make(map[reflect.Type]*structDecoding)
+		}
+		l.decoding[t] = &structDecoding{depth: len(parts), outermost: len(parts)}
+		return func() {
 			delete(l.decoding, t)
 		}
+	}
+	previousDepth := d.depth
+	d.depth = len(parts)
+	unread := len(l.env)
+	return func() {
+		d.depth = previousDepth
+		prefix := buildEnvVariable(parts)
+		if _, ok := d.decoded[prefix]; ok {
+			// the prefix was decoded again through the same field: the first decoding describes it.
+			return
+		}
+		if d.decoded == nil {
+			d.decoded = make(map[string]decodedPrefix)
+		}
+		d.decoded[prefix] = decodedPrefix{fields: d.fields(parts), hasRead: len(l.env) < unread}
 	}
 }
 
 func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
-	defer l.enterStruct(v.Type(), len(parts))()
+	defer l.enterStruct(v.Type(), parts)()
 	for i := 0; i < v.NumField(); i++ {
 		field := v.Field(i)
 		fieldType := v.Type().Field(i)
