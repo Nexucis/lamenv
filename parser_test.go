@@ -638,6 +638,21 @@ func TestGuessPrefix(t *testing.T) {
 			part: "a_m_m_x",
 			err:  "too many possibilities available when choosing the key 'a_m'",
 		},
+		{
+			title: "one path through a map",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// it can only be the key "x" of the map m for the key "a".
+			part:   "a_m_x",
+			result: "a",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
