@@ -149,7 +149,7 @@ func guessPrefix(parts []string, r *ring) (string, error) {
 			return strings.Join(parts, "_"), nil
 		}
 		for _, prefix := range findPrefixes(parts, 0, r.value) {
-			// since it's a leaf, the value of the ring must end with the parts.
+			// since it's a leaf, the parts must end with the value of the ring.
 			if prefix.endPos+1 == len(parts) {
 				return prefix.value, nil
 			}

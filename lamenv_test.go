@@ -490,6 +490,7 @@ func TestUnmarshal(t *testing.T) {
 			}{},
 			env: map[string]string{
 				"STRAY_MAP_A_0":       "a",
+				"STRAY_MAP_API_0_URL": "y",
 				"STRAY_MAP_API_2_URL": "x",
 			},
 			result: &struct {

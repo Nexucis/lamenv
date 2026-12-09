@@ -642,6 +642,12 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 			result: "",
 		},
 		{
+			title:  "slice of native type, index 0 followed by another part",
+			config: []string{},
+			part:   "API_0_URL",
+			result: "",
+		},
+		{
 			title:  "slice of slices of native type",
 			config: [][]int{},
 			part:   "K_0_1",
@@ -659,6 +665,22 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 			title: "field named * and an index",
 			config: struct {
 				Star int `json:"*"`
+			}{},
+			part:   "K_0",
+			result: "",
+		},
+		{
+			title: "field named index",
+			config: struct {
+				Index int `json:"index"`
+			}{},
+			part:   "K_INDEX",
+			result: "K",
+		},
+		{
+			title: "field named index and an index",
+			config: struct {
+				Index int `json:"index"`
 			}{},
 			part:   "K_0",
 			result: "",
