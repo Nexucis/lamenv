@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -684,6 +685,110 @@ func TestUnmarshal(t *testing.T) {
 			for k := range test.env {
 				_ = os.Unsetenv(k)
 			}
+		})
+	}
+}
+
+func TestUnmarshalNumberRange(t *testing.T) {
+	type limits struct {
+		I8  int8
+		I16 int16
+		I32 int32
+		U8  uint8
+		U16 uint16
+		U32 uint32
+		F32 float32
+	}
+	testSuites := []struct {
+		title  string
+		config interface{}
+		env    map[string]string
+		result interface{}
+		err    error
+	}{
+		{
+			title:  "limits of each type",
+			config: &limits{},
+			env: map[string]string{
+				"NUM_I8":  "-128",
+				"NUM_I16": "32767",
+				"NUM_I32": "-2147483648",
+				"NUM_U8":  "255",
+				"NUM_U16": "65535",
+				"NUM_U32": "4294967295",
+				"NUM_F32": "3.4e38",
+			},
+			result: &limits{
+				I8:  -128,
+				I16: 32767,
+				I32: -2147483648,
+				U8:  255,
+				U16: 65535,
+				U32: 4294967295,
+				F32: 3.4e38,
+			},
+		},
+		{
+			title:  "int8 too big",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "128"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int8 too small",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "-129"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int16 too big",
+			config: &struct{ A int16 }{},
+			env:    map[string]string{"NUM_A": "32768"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int32 too big",
+			config: &struct{ A int32 }{},
+			env:    map[string]string{"NUM_A": "2147483648"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 too big",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "256"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint16 too big",
+			config: &struct{ A uint16 }{},
+			env:    map[string]string{"NUM_A": "65536"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint32 too big",
+			config: &struct{ A uint32 }{},
+			env:    map[string]string{"NUM_A": "4294967296"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too big",
+			config: &struct{ A float32 }{},
+			env:    map[string]string{"NUM_A": "1e40"},
+			err:    strconv.ErrRange,
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			err := Unmarshal(test.config, []string{"NUM"})
+			if test.err != nil {
+				assert.ErrorIs(t, err, test.err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, test.result, test.config)
 		})
 	}
 }

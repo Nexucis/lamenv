@@ -135,7 +135,9 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 		}
 		v.SetInt(int64(i))
 	} else {
-		i, err := strconv.ParseInt(strings.TrimSpace(input), 10, 0)
+		// Parsing with the size of the field returns an error when the value doesn't fit,
+		// instead of silently truncating it when setting the field.
+		i, err := strconv.ParseInt(strings.TrimSpace(input), 10, v.Type().Bits())
 		if err != nil {
 			return err
 		}
@@ -146,7 +148,7 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 }
 
 func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
-	i, err := strconv.ParseUint(strings.TrimSpace(input), 10, 0)
+	i, err := strconv.ParseUint(strings.TrimSpace(input), 10, v.Type().Bits())
 	if err != nil {
 		return err
 	}
@@ -155,7 +157,7 @@ func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
 }
 
 func (l *Lamenv) decodeFloat(v reflect.Value, input string) error {
-	i, err := strconv.ParseFloat(strings.TrimSpace(input), 64)
+	i, err := strconv.ParseFloat(strings.TrimSpace(input), v.Type().Bits())
 	if err != nil {
 		return err
 	}
