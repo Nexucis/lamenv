@@ -517,6 +517,7 @@ func TestGuessPrefix(t *testing.T) {
 		r      *ring
 		part   string
 		result string
+		err    string
 	}{
 		{
 			title: "leaf",
@@ -578,10 +579,73 @@ func TestGuessPrefix(t *testing.T) {
 			part:   "k_a_a",
 			result: "k",
 		},
+		{
+			title: "several paths through leaves",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  leaf,
+						value: "b_x",
+					},
+					{
+						kind:  leaf,
+						value: "x",
+					},
+				},
+			},
+			// it can be the field b_x of the key "a", or the field x of the key "a_b".
+			part: "a_b_x",
+			err:  "too many possibilities available when choosing the key 'a_b'",
+		},
+		{
+			title: "several paths through a node",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  leaf,
+						value: "x",
+					},
+					{
+						kind:  node,
+						value: "b",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+				},
+			},
+			// it can be the field x of the key "a_b", or the field b.x of the key "a".
+			part: "a_b_x",
+			err:  "too many possibilities available when choosing the key 'a'",
+		},
+		{
+			title: "several paths through a map",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// it can be the key "m_x" of the map m for the key "a", or the key "x" of the map m for the key "a_m".
+			part: "a_m_m_x",
+			err:  "too many possibilities available when choosing the key 'a_m'",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
 			prefix, err := guessPrefix(strings.Split(test.part, "_"), test.r)
+			if test.err != "" {
+				assert.EqualError(t, err, test.err)
+				return
+			}
 			assert.NoError(t, err)
 			assert.Equal(t, test.result, prefix)
 		})
