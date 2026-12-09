@@ -615,6 +615,47 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "map of struct with a field named like a sibling field",
+			parts: []string{"SIBLING"},
+			config: &struct {
+				Map map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				} `json:"map"`
+			}{},
+			env: map[string]string{
+				// B has no field A, so the only possible key is "k_b".
+				"SIBLING_MAP_K_B_A_X": "5",
+			},
+			result: &struct {
+				Map map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				} `json:"map"`
+			}{
+				Map: map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				}{
+					"k_b": {A: struct {
+						X int `json:"x"`
+					}{X: 5}},
+				},
+			},
+		},
+		{
 			title: "squash",
 			config: &struct {
 				S struct {
