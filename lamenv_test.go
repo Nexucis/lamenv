@@ -738,6 +738,23 @@ func TestUnmarshal(t *testing.T) {
 			}{},
 		},
 		{
+			title: "slice stops at a missing index even if a longer index starts with it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Slice []string
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_SLICE_0": "a",
+				// there is no index 1, so the slice stops after the index 0.
+				"PREFIX_MATCH_SLICE_10": "b",
+			},
+			result: &struct {
+				Slice []string
+			}{
+				Slice: []string{"a"},
+			},
+		},
+		{
 			title: "omitempty ignores the variables of a sibling field for a single value",
 			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
