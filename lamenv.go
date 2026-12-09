@@ -56,8 +56,10 @@ type Marshaler interface {
 // the same environment variable for different field in the struct (that could be at different depth).
 // It's usually because when using a map, the method has to guess which key to use to unmarshal the environment variable.
 // And sometimes, it's possible there are several keys found.
-// It doesn't fail if the key is found through other environment variables: the ambiguous variable is then used to unmarshal it.
-// It fails if the same environment variable is read to unmarshal several keys.
+// It doesn't fail when the ambiguous variable is read to unmarshal a key found through other environment variables.
+// It fails if the same environment variable is read to unmarshal several keys. For a map in the value of a key,
+// this is only detected when this key is decoded first, since such a map only looks at the variables not read yet.
+// The keys are decoded in the alphabetical order of the environment variables finding them.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1

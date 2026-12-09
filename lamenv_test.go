@@ -1146,6 +1146,15 @@ func (a *address) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// secretString implements Unmarshaler: it reads the variable named after it,
+// without the map decoding it knowing that this variable is read.
+type secretString string
+
+func (s *secretString) UnmarshalEnv(parts []string) error {
+	*s = secretString(os.Getenv(buildEnvVariable(parts)))
+	return nil
+}
+
 func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 	type inner struct {
 		X int `json:"x"`
@@ -1176,9 +1185,9 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		X int `json:"x"`
 	}
 	type withSlice struct {
+		L []xOnly `json:"l"`
 		Y int     `json:"y"`
 		X int     `json:"x"`
-		L []xOnly `json:"l"`
 	}
 	type withNestedMap struct {
 		B struct {
@@ -1188,6 +1197,24 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		} `json:"b"`
 		M map[string]int `json:"m"`
 		Z int            `json:"z"`
+	}
+	type withMap struct {
+		M map[string]value `json:"m"`
+	}
+	type withAddresses struct {
+		X address `json:"x"`
+		B address `json:"b_x"`
+		Z int     `json:"z"`
+		A int     `json:"a"`
+	}
+	type withSecret struct {
+		Labels map[string]string `json:"labels"`
+		Secret secretString      `json:"secret"`
+	}
+	type withInlined struct {
+		S xOnly `json:",inline"`
+		X int   `json:"x"`
+		Y int   `json:"y"`
 	}
 	testSuites := []struct {
 		title string
@@ -1270,6 +1297,49 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			err: "the variable DET_A_B_M_K is read by several keys: 'a', 'a_b'",
 		},
 		{
+			title:  "read by several keys of a map in the value",
+			config: func() interface{} { return &map[string]withMap{} },
+			env: map[string]string{
+				// they are all read to decode the key "k", and the map in its value reads DET_K_M_A_B_X for two keys.
+				"DET_K_M_A_X":   "1",
+				"DET_K_M_A_B_X": "2",
+				"DET_K_M_A_B_Z": "3",
+			},
+			err: "the variable DET_K_M_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys through an encoding.TextUnmarshaler",
+			config: func() interface{} { return &map[string]withAddresses{} },
+			env: map[string]string{
+				"DET_K_A": "1",
+				// it can be the field B of the key "k", or the field X of the key "k_b".
+				"DET_K_B_X": "h:1",
+				"DET_K_B_Z": "2",
+			},
+			err: "the variable DET_K_B_X is read by several keys: 'k', 'k_b'",
+		},
+		{
+			title:  "found again by a variable read by an Unmarshaler",
+			config: func() interface{} { return &map[string]withSecret{} },
+			env: map[string]string{
+				"DET_API_LABELS_TEAM": "core",
+				// The Unmarshaler reads it without the map knowing, so it still finds the key "api" afterwards.
+				// Decoding this key again would lose the label, which the nested map already read.
+				"DET_API_SECRET": "s",
+			},
+			result: &map[string]withSecret{"api": {Labels: map[string]string{"team": "core"}, Secret: "s"}},
+		},
+		{
+			title:  "read twice by the same key",
+			config: func() interface{} { return &map[string]withInlined{} },
+			env: map[string]string{
+				// it is read by the field X of the inlined struct, and by the field X.
+				"DET_K_X": "1",
+				"DET_K_Y": "2",
+			},
+			result: &map[string]withInlined{"k": {S: xOnly{X: 1}, X: 1, Y: 2}},
+		},
+		{
 			title:  "not read by every key it can belong to",
 			config: func() interface{} { return &map[string]server{} },
 			env: map[string]string{
@@ -1290,7 +1360,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			env: map[string]string{
 				"DET_B_A": "1",
 				// it can only be the field Z.Host of the key "b", but only DET_B_Z is read to decode the field Z.
-				// So the key "b" is decoded a second time, reading DET_B_A again, and DET_B_Z_HOST is ignored.
+				// The key "b" is already decoded, so DET_B_Z_HOST is ignored.
 				"DET_B_Z_HOST": "h",
 			},
 			result: &map[string]withAddress{"b": {A: 1}},

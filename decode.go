@@ -280,6 +280,9 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	var unresolved []unresolvedVariable
 	// readBy contains the variables read to decode the keys, associated to the key reading them.
 	readBy := make(map[string]string)
+	// decoded contains the keys already decoded. Decoding a key again would read the same variables,
+	// except the ones a nested map already read, so the value would lose them.
+	decoded := make(map[string]bool)
 	for _, e := range variables {
 		if _, ok := l.env[e]; !ok {
 			// the variable has already been used to decode the key found with another variable
@@ -298,6 +301,11 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			continue
 		}
 		keyString := strings.ToLower(prefix)
+		if decoded[keyString] {
+			// the key didn't read the variable when it was decoded, so it can't be decoded into it.
+			continue
+		}
+		decoded[keyString] = true
 		value := reflect.Indirect(reflect.New(valueType))
 		read, err := l.decodeMapValue(value, append(parts, keyString))
 		if err != nil {
