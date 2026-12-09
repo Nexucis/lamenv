@@ -14,6 +14,8 @@ import (
 var (
 	duration3h    = 3 * time.Hour
 	durationEmpty = time.Duration(0)
+	port8080      = 8080
+	date20260102  = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 )
 
 // This type is a dummy alias of string which proves that encoding.TextUnmarshaler and encoding.TextMarshaler can be
@@ -28,6 +30,15 @@ func (s *dummyString) UnmarshalText(text []byte) error {
 
 func (s *dummyString) MarshalText() ([]byte, error) {
 	return []byte(strings.Replace(string(*s), "bar", "foo", -1)), nil
+}
+
+// valueString is a string implementing Unmarshaler: it is decoded from the variable <prefix>_VALUE,
+// to prove that a custom implementation can use any variable starting with its prefix.
+type valueString string
+
+func (s *valueString) UnmarshalEnv(parts []string) error {
+	*s = valueString(os.Getenv(buildEnvVariable(append(parts, "VALUE"))))
+	return nil
 }
 
 func TestUnmarshalWithOverriding(t *testing.T) {
@@ -673,13 +684,14 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{
 			title: "omitempty ignores a variable only containing the field name",
+			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
 				Proxy *struct {
 					URL string `json:"url"`
 				} `json:"proxy,omitempty"`
 			}{},
 			env: map[string]string{
-				"MY_PROXY": "http://example.invalid",
+				"MY_PREFIX_MATCH_PROXY": "http://example.invalid",
 			},
 			result: &struct {
 				Proxy *struct {
@@ -689,13 +701,14 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{
 			title: "omitempty ignores a variable starting with a longer name",
+			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
 				Proxy *struct {
 					URL string `json:"url"`
 				} `json:"proxy,omitempty"`
 			}{},
 			env: map[string]string{
-				"PROXYS_URL": "http://example.invalid",
+				"PREFIX_MATCH_PROXYS_URL": "http://example.invalid",
 			},
 			result: &struct {
 				Proxy *struct {
@@ -705,15 +718,83 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{
 			title: "slice ignores a variable only containing the slice name",
+			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
 				Slice []string
 			}{},
 			env: map[string]string{
-				"OTHER_SLICE_0": "x",
+				"OTHER_PREFIX_MATCH_SLICE_0": "x",
 			},
 			result: &struct {
 				Slice []string
 			}{},
+		},
+		{
+			title: "omitempty ignores the variables of a sibling field for a single value",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Port         *int           `json:"port,omitempty"`
+				PortRange    []int          `json:"port_range"`
+				Timeout      *time.Duration `json:"timeout,omitempty"`
+				TimeoutGrace time.Duration  `json:"timeout_grace"`
+				Date         *time.Time     `json:"date,omitempty"`
+				DateFormat   string         `json:"date_format"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PORT_RANGE_0":  "80",
+				"PREFIX_MATCH_TIMEOUT_GRACE": "5s",
+				"PREFIX_MATCH_DATE_FORMAT":   "x",
+			},
+			result: &struct {
+				Port         *int           `json:"port,omitempty"`
+				PortRange    []int          `json:"port_range"`
+				Timeout      *time.Duration `json:"timeout,omitempty"`
+				TimeoutGrace time.Duration  `json:"timeout_grace"`
+				Date         *time.Time     `json:"date,omitempty"`
+				DateFormat   string         `json:"date_format"`
+			}{
+				PortRange:    []int{80},
+				TimeoutGrace: 5 * time.Second,
+				DateFormat:   "x",
+			},
+		},
+		{
+			title: "omitempty decodes a single value when its variable exists",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Port    *int           `json:"port,omitempty"`
+				Timeout *time.Duration `json:"timeout,omitempty"`
+				Date    *time.Time     `json:"date,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PORT":    "8080",
+				"PREFIX_MATCH_TIMEOUT": "3h",
+				"PREFIX_MATCH_DATE":    "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Port    *int           `json:"port,omitempty"`
+				Timeout *time.Duration `json:"timeout,omitempty"`
+				Date    *time.Time     `json:"date,omitempty"`
+			}{
+				Port:    &port8080,
+				Timeout: &duration3h,
+				Date:    &date20260102,
+			},
+		},
+		{
+			title: "omitempty decodes an Unmarshaler when a variable starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *valueString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_CUSTOM_VALUE": "x",
+			},
+			result: &struct {
+				Custom *valueString `json:"custom,omitempty"`
+			}{
+				Custom: func() *valueString { v := valueString("x"); return &v }(),
+			},
 		},
 	}
 	for _, test := range testSuites {

@@ -218,9 +218,15 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 				continue
 			}
 			if containStr(tags, omitempty) {
-				// The field is only decoded if an environment variable is named after it (native type)
-				// or starts with its name followed by an underscore (struct, slice, map).
-				if !contains(append(parts, fieldName)) {
+				fieldParts := append(parts, fieldName)
+				if isSingleValue(fieldType.Type) {
+					// The field is only decoded if an environment variable is named after it.
+					if _, _, exist := lookupEnv(fieldParts); !exist {
+						continue
+					}
+				} else if !contains(fieldParts) {
+					// The field is only decoded if an environment variable is named after it,
+					// or starts with its name followed by an underscore.
 					continue
 				}
 			}
@@ -232,6 +238,34 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 		}
 	}
 	return nil
+}
+
+var (
+	unmarshalerType     = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
+	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+)
+
+// isSingleValue returns true if a value of the type t is decoded from a single environment variable named after its parts,
+// like a native type or a type implementing encoding.TextUnmarshaler.
+// A pointer is considered like the type it points to, as it is the case in the method decode.
+func isSingleValue(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	ptr := reflect.PointerTo(t)
+	if ptr.Implements(unmarshalerType) {
+		// a custom implementation can use any environment variable starting with its parts.
+		return false
+	}
+	if ptr.Implements(textUnmarshalerType) {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Struct:
+		return false
+	default:
+		return true
+	}
 }
 
 func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
