@@ -164,6 +164,8 @@ func (l *Lamenv) lookupTag(tag reflect.StructTag) ([]string, bool) {
 	return lookupTag(tag, l.tagSupports)
 }
 
+// contains returns true if at least one environment variable is named after the parts,
+// or starts with the parts followed by an underscore.
 func contains(parts []string) bool {
 	variable := buildEnvVariable(parts)
 	for _, e := range os.Environ() {
@@ -171,7 +173,7 @@ func contains(parts []string) bool {
 		if len(envSplit) != 2 {
 			continue
 		}
-		if strings.Contains(envSplit[0], variable) {
+		if envSplit[0] == variable || strings.HasPrefix(envSplit[0], variable+"_") {
 			return true
 		}
 	}

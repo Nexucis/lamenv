@@ -218,12 +218,8 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 				continue
 			}
 			if containStr(tags, omitempty) {
-				// Here we only have to check if there is one environment variable that is starting by the current parts
-				// It's not necessary accurate if you have one field that is a prefix of another field.
-				// But it's not really a big deal since it will just loop another time for nothing and could eventually initialize the field. But this case will not occur so often.
-				// To be more accurate, we would have to check the type of the field, because if it's a native type, then we will have to check if the parts are matching an environment variable.
-				// If it's a struct or an array or a map, then we will have to check if there is at least one variable starting by the parts + "_" (which would remove the possibility of having a field being a prefix of another one)
-				// So it's simpler like that. Let's see if I'm wrong or not.
+				// The field is only decoded if an environment variable is named after it (native type)
+				// or starts with its name followed by an underscore (struct, slice, map).
 				if !contains(append(parts, fieldName)) {
 					continue
 				}

@@ -653,7 +653,8 @@ func TestUnmarshal(t *testing.T) {
 				C: durationEmpty,
 				D: &durationEmpty,
 				E: durationEmpty,
-				F: &durationEmpty,
+				// F is omitempty and no environment variable F exists, so the pointer is not initialized.
+				F: nil,
 			},
 		},
 		{
@@ -669,6 +670,50 @@ func TestUnmarshal(t *testing.T) {
 			}{
 				A: "barbarbar",
 			},
+		},
+		{
+			title: "omitempty ignores a variable only containing the field name",
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"MY_PROXY": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable starting with a longer name",
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PROXYS_URL": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "slice ignores a variable only containing the slice name",
+			config: &struct {
+				Slice []string
+			}{},
+			env: map[string]string{
+				"OTHER_SLICE_0": "x",
+			},
+			result: &struct {
+				Slice []string
+			}{},
 		},
 	}
 	for _, test := range testSuites {
