@@ -18,7 +18,8 @@ const (
 	deadLeaf
 )
 
-// sliceIndex is the token standing for the index of a slice element in the value of a ring. It matches any index.
+// sliceIndex is the token standing for the index of a slice element in the value of a ring.
+// It matches an index written the way the decoder writes it (see isSliceIndex).
 // It contains lowercase letters, so it can't be confused with the name of a field, which is uppercased.
 const sliceIndex = "<index>"
 
@@ -91,9 +92,7 @@ func (r *ring) buildRing(t reflect.Type, tag []string) {
 type possiblePrefix struct {
 	// value is the actual value of the prefix
 	value string
-	// startPos is the starting position of the next token that was matching the value used to calculate the prefix
-	startPos int
-	// endPos is the
+	// endPos is the position of the last part matching the value used to calculate the prefix
 	endPos int
 }
 
@@ -103,9 +102,8 @@ func findPrefixes(parts []string, pos int, value string) []possiblePrefix {
 		matched, p := consumePart(parts, i, value)
 		if matched && i > 0 {
 			result = append(result, possiblePrefix{
-				value:    strings.Join(parts[:i], "_"),
-				startPos: i,
-				endPos:   p,
+				value:  strings.Join(parts[:i], "_"),
+				endPos: p,
 			})
 		}
 	}

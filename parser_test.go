@@ -492,14 +492,12 @@ func TestPossiblePrefix(t *testing.T) {
 			pos:   0,
 			result: []possiblePrefix{
 				{
-					value:    "a",
-					startPos: 1,
-					endPos:   2,
+					value:  "a",
+					endPos: 2,
 				},
 				{
-					value:    "a_b_c",
-					startPos: 3,
-					endPos:   4,
+					value:  "a_b_c",
+					endPos: 4,
 				},
 			},
 		},
@@ -634,6 +632,28 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 			config: slice{},
 			part:   "K_L_-1_X",
 			result: "",
+		},
+		{
+			title:  "index too large for an int",
+			config: slice{},
+			part:   "K_L_99999999999999999999_X",
+			result: "",
+		},
+		{
+			title:  "part spelled like the token",
+			config: slice{},
+			part:   "K_L_" + sliceIndex + "_X",
+			result: "",
+		},
+		{
+			title: "slice and a field named like one of its elements",
+			config: struct {
+				L  []int `json:"l"`
+				L1 int   `json:"l_1"`
+			}{},
+			// it can be the field l_1, or the second element of l, both for the key "K".
+			part: "K_L_1",
+			err:  "too many possibilities available when choosing the key 'K'",
 		},
 		{
 			title:  "slice of native type followed by another part",
