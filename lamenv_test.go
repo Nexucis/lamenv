@@ -585,6 +585,36 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "map of struct with a field named like its parent",
+			config: &struct {
+				Map map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				} `json:"map"`
+			}{},
+			env: map[string]string{
+				"MAP_K_A_A": "1",
+			},
+			result: &struct {
+				Map map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				} `json:"map"`
+			}{
+				Map: map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				}{
+					"k": {A: struct {
+						A int `json:"a"`
+					}{A: 1}},
+				},
+			},
+		},
+		{
 			title: "squash",
 			config: &struct {
 				S struct {

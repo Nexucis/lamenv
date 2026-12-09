@@ -558,6 +558,26 @@ func TestGuessPrefix(t *testing.T) {
 			part:   "a_b_0_0_0",
 			result: "a_b_0_0",
 		},
+		{
+			title: "node and leaf with the same value",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "a",
+							},
+						},
+					},
+				},
+			},
+			part:   "k_a_a",
+			result: "k",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
