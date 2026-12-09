@@ -636,7 +636,8 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 		{
 			title:  "index too large for an int",
 			config: slice{},
-			part:   "K_L_99999999999999999999_X",
+			// the smallest index too large for an int64, which still fits in a uint64.
+			part:   "K_L_9223372036854775808_X",
 			result: "",
 		},
 		{
