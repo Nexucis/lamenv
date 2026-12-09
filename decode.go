@@ -136,11 +136,16 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 		}
 		v.SetInt(int64(i))
 	} else {
-		// Parsing with the size of the field returns an error when the value doesn't fit,
-		// instead of silently truncating it when setting the field.
-		i, err := strconv.ParseInt(strings.TrimSpace(input), 10, v.Type().Bits())
+		s := strings.TrimSpace(input)
+		// Parsing with 64 bits returns a syntax error for a value that isn't a number,
+		// even when its first digits are out of the range of the field, which parsing with the size of the field doesn't.
+		i, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			return err
+		}
+		if v.OverflowInt(i) {
+			// a number that doesn't fit in the field returns an error, instead of being silently truncated.
+			return &strconv.NumError{Func: "ParseInt", Num: s, Err: strconv.ErrRange}
 		}
 		v.SetInt(i)
 	}
@@ -150,13 +155,17 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 
 func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
 	s := strings.TrimSpace(input)
-	i, err := strconv.ParseUint(s, 10, v.Type().Bits())
+	// like in the method decodeInt, parsing with 64 bits returns a syntax error for a value that isn't a number.
+	i, err := strconv.ParseUint(s, 10, 64)
 	if err != nil {
 		if isNegativeInteger(s) {
 			// ParseUint returns a syntax error for a negative number, while it is a number out of the range of the field.
 			return &strconv.NumError{Func: "ParseUint", Num: s, Err: strconv.ErrRange}
 		}
 		return err
+	}
+	if v.OverflowUint(i) {
+		return &strconv.NumError{Func: "ParseUint", Num: s, Err: strconv.ErrRange}
 	}
 	v.SetUint(i)
 	return nil

@@ -857,6 +857,25 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err: strconv.ErrSyntax,
 		},
 		{
+			title:  "int8 not a number starting with too many digits",
+			config: &struct{ A int8 }{},
+			// its digits alone are out of the range of an int8, but the value isn't a number.
+			env: map[string]string{"NUM_A": "300ms"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "int8 negative, not a number, starting with too many digits",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "-256x"},
+			err:    strconv.ErrSyntax,
+		},
+		{
+			title:  "uint16 not a number starting with too many digits",
+			config: &struct{ A uint16 }{},
+			env:    map[string]string{"NUM_A": "70000 # max"},
+			err:    strconv.ErrSyntax,
+		},
+		{
 			title:  "uint16 too big",
 			config: &struct{ A uint16 }{},
 			env:    map[string]string{"NUM_A": "65536"},
@@ -892,12 +911,14 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			config: &struct {
 				A int8
 				B float32
+				C uint8
 			}{},
-			env: map[string]string{"NUM_A": " -5 ", "NUM_B": " 1.5 "},
+			env: map[string]string{"NUM_A": " -5 ", "NUM_B": " 1.5 ", "NUM_C": "\t5\n"},
 			result: &struct {
 				A int8
 				B float32
-			}{A: -5, B: 1.5},
+				C uint8
+			}{A: -5, B: 1.5, C: 5},
 		},
 	}
 	for _, test := range testSuites {

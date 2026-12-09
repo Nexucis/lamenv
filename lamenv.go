@@ -55,8 +55,9 @@ type Marshaler interface {
 // A number out of the range of its field, like 300 for an int8, -1 for a uint or 1e40 for a float32,
 // returns an error wrapping strconv.ErrRange. It doesn't apply to a time.Duration, parsed by time.ParseDuration,
 // which returns its own error, nor to the fields of type uintptr, complex64 and complex128, which are not decoded.
-// A float too close to zero for its field, like 1e-50 for a float32, is rounded to zero without an error,
-// as strconv.ParseFloat does.
+// A float is rounded to the nearest value of its field, as strconv.ParseFloat does: one too close to zero,
+// like 1e-50 for a float32, becomes zero, and one just beyond the largest value, like 3.4028235e38 for a float32,
+// becomes that value, without an error. Only a float that would be rounded to an infinity returns the range error.
 //
 // Note: When using a map, it's possible for the Unmarshal method to fail because it's finding multiple way to unmarshal
 // the same environment variable for different field in the struct (that could be at different depth).
