@@ -344,7 +344,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	for _, u := range unresolved {
 		if _, ok := l.env[u.name]; ok {
 			// no key found through another variable consumed it (a type implementing Unmarshaler can still have read it).
-			return u.err
+			return fmt.Errorf("unable to choose the map key of the variable %s: %w", u.name, u.err)
 		}
 	}
 	// Set the built up map to the value

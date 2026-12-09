@@ -2,6 +2,7 @@ package lamenv
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -1326,7 +1327,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				"DET_A_B_X": "1",
 				"DET_C_B_X": "2",
 			},
-			err: "too many possibilities available when choosing the key 'A'",
+			err: "unable to choose the map key of the variable DET_A_B_X: too many possibilities available when choosing the key 'A'",
 		},
 		{
 			title:  "read by several keys",
@@ -1596,7 +1597,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				// so it is still ambiguous once the key "a_b" is decoded.
 				"DET_A_B_S": "7",
 			},
-			err: "too many possibilities available when choosing the key 'A'",
+			err: "unable to choose the map key of the variable DET_A_B_S: too many possibilities available when choosing the key 'A'",
 		},
 	}
 	for _, test := range testSuites {
@@ -1621,6 +1622,20 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnmarshalMapWithAmbiguousVariableWrapsTheParserError(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+	}
+	// WRAP_A_B_X can be the field B.X of the key "a", or the field X of the key "a_b".
+	type value struct {
+		X int   `json:"x"`
+		B inner `json:"b"`
+	}
+	t.Setenv("WRAP_A_B_X", "1")
+	err := Unmarshal(&map[string]value{}, []string{"WRAP"})
+	assert.EqualError(t, errors.Unwrap(err), "too many possibilities available when choosing the key 'A'")
 }
 
 // unmarshalerLamenv is the Lamenv that sharedDefaults and lamenvString use, like a Lamenv kept in a package variable.
