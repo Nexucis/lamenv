@@ -850,6 +850,13 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err:    strconv.ErrSyntax,
 		},
 		{
+			title:  "uint8 negative hexadecimal",
+			config: &struct{ A uint8 }{},
+			// like for a signed field, only a decimal number is a number.
+			env: map[string]string{"NUM_A": "-0x1"},
+			err: strconv.ErrSyntax,
+		},
+		{
 			title:  "uint16 too big",
 			config: &struct{ A uint16 }{},
 			env:    map[string]string{"NUM_A": "65536"},
@@ -872,6 +879,25 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			config: &struct{ A float32 }{},
 			env:    map[string]string{"NUM_A": "-1e40"},
 			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too close to zero",
+			config: &struct{ A float32 }{A: 1},
+			// like strconv.ParseFloat, a number too close to zero is rounded to zero without an error.
+			env:    map[string]string{"NUM_A": "1e-50"},
+			result: &struct{ A float32 }{A: 0},
+		},
+		{
+			title: "numbers with spaces around them",
+			config: &struct {
+				A int8
+				B float32
+			}{},
+			env: map[string]string{"NUM_A": " -5 ", "NUM_B": " 1.5 "},
+			result: &struct {
+				A int8
+				B float32
+			}{A: -5, B: 1.5},
 		},
 	}
 	for _, test := range testSuites {
