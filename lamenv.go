@@ -52,6 +52,8 @@ type Marshaler interface {
 // "json", "yaml" and "mapstructure" name in the field tag.
 // If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
 //
+// A number that doesn't fit in its field, like 300 for an int8, returns an error wrapping strconv.ErrRange.
+//
 // Note: When using a map, it's possible for the Unmarshal method to fail because it's finding multiple way to unmarshal
 // the same environment variable for different field in the struct (that could be at different depth).
 // It's usually because when using a map, the method has to guess which key to use to unmarshal the environment variable.

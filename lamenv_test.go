@@ -3,6 +3,7 @@ package lamenv
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -707,25 +708,47 @@ func TestUnmarshalNumberRange(t *testing.T) {
 		err    error
 	}{
 		{
-			title:  "limits of each type",
+			title:  "lower limits of each type",
 			config: &limits{},
 			env: map[string]string{
 				"NUM_I8":  "-128",
-				"NUM_I16": "32767",
+				"NUM_I16": "-32768",
 				"NUM_I32": "-2147483648",
+				"NUM_U8":  "0",
+				"NUM_U16": "0",
+				"NUM_U32": "0",
+				"NUM_F32": "-3.4028235e38",
+			},
+			result: &limits{
+				I8:  math.MinInt8,
+				I16: math.MinInt16,
+				I32: math.MinInt32,
+				U8:  0,
+				U16: 0,
+				U32: 0,
+				F32: -math.MaxFloat32,
+			},
+		},
+		{
+			title:  "upper limits of each type",
+			config: &limits{},
+			env: map[string]string{
+				"NUM_I8":  "127",
+				"NUM_I16": "32767",
+				"NUM_I32": "2147483647",
 				"NUM_U8":  "255",
 				"NUM_U16": "65535",
 				"NUM_U32": "4294967295",
-				"NUM_F32": "3.4e38",
+				"NUM_F32": "3.4028235e38",
 			},
 			result: &limits{
-				I8:  -128,
-				I16: 32767,
-				I32: -2147483648,
-				U8:  255,
-				U16: 65535,
-				U32: 4294967295,
-				F32: 3.4e38,
+				I8:  math.MaxInt8,
+				I16: math.MaxInt16,
+				I32: math.MaxInt32,
+				U8:  math.MaxUint8,
+				U16: math.MaxUint16,
+				U32: math.MaxUint32,
+				F32: math.MaxFloat32,
 			},
 		},
 		{
@@ -747,9 +770,21 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err:    strconv.ErrRange,
 		},
 		{
+			title:  "int16 too small",
+			config: &struct{ A int16 }{},
+			env:    map[string]string{"NUM_A": "-32769"},
+			err:    strconv.ErrRange,
+		},
+		{
 			title:  "int32 too big",
 			config: &struct{ A int32 }{},
 			env:    map[string]string{"NUM_A": "2147483648"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int32 too small",
+			config: &struct{ A int32 }{},
+			env:    map[string]string{"NUM_A": "-2147483649"},
 			err:    strconv.ErrRange,
 		},
 		{
@@ -774,6 +809,12 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			title:  "float32 too big",
 			config: &struct{ A float32 }{},
 			env:    map[string]string{"NUM_A": "1e40"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too small",
+			config: &struct{ A float32 }{},
+			env:    map[string]string{"NUM_A": "-1e40"},
 			err:    strconv.ErrRange,
 		},
 	}
