@@ -682,6 +682,35 @@ func TestGuessPrefix(t *testing.T) {
 			part:   "k_a_y_b_m",
 			result: "",
 		},
+		{
+			title: "path found before a leaf and a map named like a part of the key",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "m",
+							},
+						},
+					},
+					{
+						kind:  leaf,
+						value: "x",
+					},
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// only the key "k_x" has a path (a.m): x is not at the end, and nothing comes after m.
+			part:   "k_x_a_m",
+			result: "k_x",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
