@@ -51,6 +51,12 @@ type Marshaler interface {
 // uppercased as the default key. Custom keys can be defined via the
 // "json", "yaml" and "mapstructure" name in the field tag.
 // If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
+// A field with the omitempty option is only decoded, and so a pointer only initialized,
+// when an environment variable can be decoded into it: a variable named after a native value
+// (or a value implementing encoding.TextUnmarshaler) or after the first element of a slice,
+// a variable starting with the name of a struct or a map followed by an underscore,
+// or any of them for a value implementing Unmarshaler. As the variable of another field can start with the name
+// of a struct or a map, like APP_PROXY_MODE for the field proxy, such a field can be initialized with nothing in it.
 //
 // Note: When using a map, it's possible for the Unmarshal method to fail because it's finding multiple way to unmarshal
 // the same environment variable for different field in the struct (that could be at different depth).
@@ -167,32 +173,10 @@ func (l *Lamenv) lookupTag(tag reflect.StructTag) ([]string, bool) {
 // contains returns true if at least one environment variable is named after the parts,
 // or starts with the parts followed by an underscore.
 func contains(parts []string) bool {
-	variable := buildEnvVariable(parts)
-	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
-			continue
-		}
-		if envSplit[0] == variable || strings.HasPrefix(envSplit[0], variable+"_") {
-			return true
-		}
+	if _, _, exist := lookupEnv(parts); exist {
+		return true
 	}
-	return false
-}
-
-// containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
-func containsPrefix(parts []string) bool {
-	prefix := buildEnvVariable(parts) + "_"
-	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
-			continue
-		}
-		if strings.HasPrefix(envSplit[0], prefix) {
-			return true
-		}
-	}
-	return false
+	return containsPrefix(parts)
 }
 
 // lookupEnv is returning:
@@ -226,6 +210,21 @@ func buildEnvVariable(parts []string) string {
 func containStr(series []string, s string) bool {
 	for _, str := range series {
 		if str == s {
+			return true
+		}
+	}
+	return false
+}
+
+// containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
+func containsPrefix(parts []string) bool {
+	prefix := buildEnvVariable(parts) + "_"
+	for _, e := range os.Environ() {
+		envSplit := strings.SplitN(e, "=", 2)
+		if len(envSplit) != 2 {
+			continue
+		}
+		if strings.HasPrefix(envSplit[0], prefix) {
 			return true
 		}
 	}

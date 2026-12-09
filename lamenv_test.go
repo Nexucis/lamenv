@@ -49,6 +49,20 @@ func (s *envString) UnmarshalEnv(parts []string) error {
 	return nil
 }
 
+// envAndTextString implements both Unmarshaler and encoding.TextUnmarshaler.
+// Unmarshaler has the priority, so it is decoded from the variable <prefix>_VALUE.
+type envAndTextString string
+
+func (s *envAndTextString) UnmarshalEnv(parts []string) error {
+	*s = envAndTextString(os.Getenv(buildEnvVariable(append(parts, "VALUE"))))
+	return nil
+}
+
+func (s *envAndTextString) UnmarshalText(text []byte) error {
+	*s = envAndTextString("text " + string(text))
+	return nil
+}
+
 func TestUnmarshalWithOverriding(t *testing.T) {
 	type InlineStruct struct {
 		A string `json:"a"`
@@ -896,6 +910,65 @@ func TestUnmarshal(t *testing.T) {
 			}{
 				Hosts:  []string{"a"},
 				Labels: map[string]string{"k": "b"},
+			},
+		},
+		{
+			title: "omitempty ignores the variables of a sibling field for a slice",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts     *[]string `json:"hosts,omitempty"`
+				HostsMode string    `json:"hosts_mode"`
+			}{},
+			env: map[string]string{
+				// a slice reads its elements from the index 0, and there is no variable for it.
+				"PREFIX_MATCH_HOSTS_MODE": "x",
+			},
+			result: &struct {
+				Hosts     *[]string `json:"hosts,omitempty"`
+				HostsMode string    `json:"hosts_mode"`
+			}{
+				HostsMode: "x",
+			},
+		},
+		{
+			title: "omitempty initializes a struct when the variable of a sibling field starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+				ProxyMode string `json:"proxy_mode"`
+			}{},
+			env: map[string]string{
+				// Only the prefix of a struct is checked: the variable can be read into it as far as this check knows.
+				"PREFIX_MATCH_PROXY_MODE": "x",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+				ProxyMode string `json:"proxy_mode"`
+			}{
+				Proxy: &struct {
+					URL string `json:"url"`
+				}{},
+				ProxyMode: "x",
+			},
+		},
+		{
+			title: "omitempty decodes a type implementing both Unmarshaler and encoding.TextUnmarshaler like an Unmarshaler",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *envAndTextString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				// no variable is named after the field, which is enough for an Unmarshaler.
+				"PREFIX_MATCH_CUSTOM_VALUE": "x",
+			},
+			result: &struct {
+				Custom *envAndTextString `json:"custom,omitempty"`
+			}{
+				Custom: func() *envAndTextString { v := envAndTextString("x"); return &v }(),
 			},
 		},
 	}

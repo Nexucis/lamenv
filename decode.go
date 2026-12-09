@@ -236,23 +236,30 @@ var (
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
 
-// hasVariable returns true if at least one environment variable can be decoded into a value of the type t
+// hasVariable returns false when no environment variable can be decoded into a value of the type t
 // named after the parts. It follows the way the method decode reads each type:
 //   - a native type, or a type implementing encoding.TextUnmarshaler, reads the variable named after the parts;
-//   - a struct, a map or a slice reads the variables starting with the parts followed by an underscore;
-//   - a type implementing Unmarshaler can read any of them.
+//   - a slice reads its elements from the index 0, and stops at the first missing one;
+//   - a type implementing Unmarshaler can read the variable named after the parts, or the ones starting with them;
+//   - a struct or a map reads the variables starting with the parts followed by an underscore.
 //
+// For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
+// hasVariable then returns true, while nothing is decoded into the value.
 // A pointer is considered like the type it points to, as it is the case in the method decode.
 func hasVariable(t reflect.Type, parts []string) bool {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	ptr := reflect.PointerTo(t)
-	if ptr.Implements(unmarshalerType) {
+	switch {
+	case ptr.Implements(unmarshalerType):
 		return contains(parts)
-	}
-	isComposite := t.Kind() == reflect.Map || t.Kind() == reflect.Slice || t.Kind() == reflect.Struct
-	if isComposite && !ptr.Implements(textUnmarshalerType) {
+	case ptr.Implements(textUnmarshalerType):
+		_, _, exist := lookupEnv(parts)
+		return exist
+	case t.Kind() == reflect.Slice:
+		return contains(append(parts, "0"))
+	case t.Kind() == reflect.Map || t.Kind() == reflect.Struct:
 		return containsPrefix(parts)
 	}
 	_, _, exist := lookupEnv(parts)
