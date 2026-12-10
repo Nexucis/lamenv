@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,11 +80,16 @@ type proxyWithIgnoredInline struct {
 	URL        string    `json:"url"`
 }
 
-// proxyWithUndecodedInline has inline fields of kinds that decode doesn't decode, so they read no variable.
+// proxyWithUndecodedInline has an inline field of a kind that decode doesn't decode, so it reads no variable.
 type proxyWithUndecodedInline struct {
-	Any   interface{} `json:"any,inline"`
-	Array [2]int      `json:"array,inline"`
-	URL   string      `json:"url"`
+	Any interface{} `json:"any,inline"`
+	URL string      `json:"url"`
+}
+
+// proxyWithInlineArray has an inline array, read from the variables named after the struct and an index.
+type proxyWithInlineArray struct {
+	Parts [2]int `json:"parts,inline"`
+	B     int    `json:"b"`
 }
 
 // inlinedDatePointer has an inline pointer field reading the name of the struct.
@@ -2444,7 +2450,6 @@ func TestUnmarshal(t *testing.T) {
 			config: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Array   *[2]int                   `json:"array,omitempty"`
 				Any     *interface{}              `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
@@ -2453,7 +2458,6 @@ func TestUnmarshal(t *testing.T) {
 			env: map[string]string{
 				"PREFIX_MATCH_UINTPTR": "1",
 				"PREFIX_MATCH_COMPLEX": "1",
-				"PREFIX_MATCH_ARRAY":   "1",
 				"PREFIX_MATCH_ANY":     "1",
 				"PREFIX_MATCH_POINTER": "1",
 				"PREFIX_MATCH_PROXY":   "1",
@@ -2461,7 +2465,6 @@ func TestUnmarshal(t *testing.T) {
 			result: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Array   *[2]int                   `json:"array,omitempty"`
 				Any     *interface{}              `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
@@ -5108,4 +5111,244 @@ func TestUnmarshalFieldTagOptionsWithSpaces(t *testing.T) {
 		require.NoError(t, Unmarshal(&object, []string{"SPACES"}))
 		assert.Equal(t, "x", object.Inner.A)
 	})
+}
+
+func TestUnmarshalArrayElementError(t *testing.T) {
+	t.Setenv("ARRERR_A_0", "1")
+	t.Setenv("ARRERR_A_1", "x")
+	object := &struct{ A [2]int }{}
+	assert.Error(t, Unmarshal(object, []string{"ARRERR"}))
+}
+
+func TestUnmarshalArray(t *testing.T) {
+	type elem struct {
+		N string `json:"n"`
+	}
+	testSuites := []struct {
+		title  string
+		env    map[string]string
+		object func() any
+		want   any
+	}{
+		{
+			title: "elements",
+			env:   map[string]string{"ARR_A_0": "1", "ARR_A_1": "2"},
+			object: func() any {
+				return &struct {
+					A [2]int `json:"a"`
+				}{}
+			},
+			want: &struct {
+				A [2]int `json:"a"`
+			}{A: [2]int{1, 2}},
+		},
+		{
+			title: "in place",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct{ A [2]int }{A: [2]int{7, 8}}
+			},
+			want: &struct{ A [2]int }{A: [2]int{1, 8}},
+		},
+		{
+			title: "stops at the first missing index",
+			env:   map[string]string{"ARR_A_1": "2"},
+			object: func() any {
+				return &struct{ A [2]int }{}
+			},
+			want: &struct{ A [2]int }{},
+		},
+		{
+			title: "index past the length",
+			env:   map[string]string{"ARR_A_0": "1", "ARR_A_1": "2", "ARR_A_2": "3"},
+			object: func() any {
+				return &struct{ A [2]int }{}
+			},
+			want: &struct{ A [2]int }{A: [2]int{1, 2}},
+		},
+		{
+			title: "array of struct",
+			env:   map[string]string{"ARR_A_0_N": "x"},
+			object: func() any {
+				return &struct{ A [2]elem }{}
+			},
+			want: &struct{ A [2]elem }{A: [2]elem{{N: "x"}, {}}},
+		},
+		{
+			title: "omitempty",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A [2]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A [2]int `json:"a,omitempty"`
+			}{A: [2]int{1, 0}},
+		},
+		{
+			title: "pointer to array",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A *[2]int `json:"a"`
+				}{}
+			},
+			want: &struct {
+				A *[2]int `json:"a"`
+			}{A: &[2]int{1, 0}},
+		},
+		{
+			title: "omitempty leaves a pointer to an array nil without a variable with an index",
+			env:   map[string]string{"ARR_A": "1"},
+			object: func() any {
+				return &struct {
+					A *[2]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A *[2]int `json:"a,omitempty"`
+			}{},
+		},
+		{
+			title: "zero-length array with omitempty",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A *[0]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A *[0]int `json:"a,omitempty"`
+			}{},
+		},
+		{
+			title: "inline array",
+			env:   map[string]string{"ARR_P_0": "4", "ARR_P_1": "5", "ARR_P_B": "6"},
+			object: func() any {
+				return &struct {
+					P proxyWithInlineArray `json:"p"`
+				}{}
+			},
+			want: &struct {
+				P proxyWithInlineArray `json:"p"`
+			}{P: proxyWithInlineArray{Parts: [2]int{4, 5}, B: 6}},
+		},
+		{
+			title: "omitempty struct with an inline array counts the variable of the first element",
+			env:   map[string]string{"ARR_P_0": "4"},
+			object: func() any {
+				return &struct {
+					P *proxyWithInlineArray `json:"p,omitempty"`
+				}{}
+			},
+			want: &struct {
+				P *proxyWithInlineArray `json:"p,omitempty"`
+			}{P: &proxyWithInlineArray{Parts: [2]int{4, 0}}},
+		},
+		{
+			title: "map of arrays",
+			env:   map[string]string{"ARR_M_K_0": "1"},
+			object: func() any {
+				return &struct {
+					M map[string][2]int `json:"m"`
+				}{}
+			},
+			want: &struct {
+				M map[string][2]int `json:"m"`
+			}{M: map[string][2]int{"k": {1, 0}}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for name, value := range test.env {
+				t.Setenv(name, value)
+			}
+			object := test.object()
+			require.NoError(t, Unmarshal(object, []string{"ARR"}))
+			assert.Equal(t, test.want, object)
+		})
+	}
+}
+
+func TestMarshalArray(t *testing.T) {
+	type object struct {
+		A [2]int
+	}
+	for _, name := range []string{"ARR_A", "ARR_A_0", "ARR_A_1"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	require.NoError(t, Marshal(object{A: [2]int{1, 2}}, []string{"ARR"}))
+	assert.Equal(t, "1", os.Getenv("ARR_A_0"))
+	assert.Equal(t, "2", os.Getenv("ARR_A_1"))
+	_, exist := os.LookupEnv("ARR_A")
+	assert.False(t, exist)
+
+	var got object
+	require.NoError(t, Unmarshal(&got, []string{"ARR"}))
+	assert.Equal(t, [2]int{1, 2}, got.A)
+}
+
+func TestMarshalArrayKinds(t *testing.T) {
+	type elem struct {
+		N string `json:"n"`
+	}
+	testSuites := []struct {
+		title  string
+		object interface{}
+		want   map[string]string
+	}{
+		{
+			title:  "array of struct",
+			object: struct{ H [2]elem }{H: [2]elem{{N: "a"}, {N: "b"}}},
+			want:   map[string]string{"MARR_H_0_N": "a", "MARR_H_1_N": "b"},
+		},
+		{
+			title:  "pointer to array",
+			object: struct{ P *[2]int }{P: &[2]int{1, 2}},
+			want:   map[string]string{"MARR_P_0": "1", "MARR_P_1": "2"},
+		},
+		{
+			title:  "map of arrays",
+			object: struct{ M map[string][2]int }{M: map[string][2]int{"k": {1, 2}}},
+			want:   map[string]string{"MARR_M_K_0": "1", "MARR_M_K_1": "2"},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for name := range test.want {
+				t.Setenv(name, "")
+				require.NoError(t, os.Unsetenv(name))
+			}
+			require.NoError(t, Marshal(test.object, []string{"MARR"}))
+			for name, value := range test.want {
+				assert.Equal(t, value, os.Getenv(name), name)
+			}
+		})
+	}
+}
+
+func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
+	one := 1
+	pOne := &one
+	object := struct {
+		C  complex128
+		Ch chan int
+		F  func()
+		I  interface{}
+		U  uintptr
+		PP **int
+		UP unsafe.Pointer
+	}{C: 1 + 2i, Ch: make(chan int), F: func() {}, I: "x", U: 1, PP: &pOne, UP: unsafe.Pointer(&one)}
+	names := []string{"SKIP_C", "SKIP_CH", "SKIP_F", "SKIP_I", "SKIP_U", "SKIP_PP", "SKIP_UP"}
+	for _, name := range names {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	require.NoError(t, Marshal(object, []string{"SKIP"}))
+	for _, name := range names {
+		_, exist := os.LookupEnv(name)
+		assert.False(t, exist, name)
+	}
 }
