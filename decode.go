@@ -2,8 +2,10 @@ package lamenv
 
 import (
 	"encoding"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +28,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	// ptr will be used to try if the value is implementing the interface Unmarshaler.
 	// if it's the case then, the implementation of the interface has the priority.
 	ptr := conf
-	if v.Kind() == reflect.Ptr {
+	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			// if the pointer is not initialized, then accessing to its element will return `reflect.invalid`
 			// So we have to create a new instance of the pointer first
@@ -432,7 +434,7 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 		switch k := fieldType.Kind(); {
 		case k == reflect.Struct:
 			// the decoding reaches this field through the inline fields of path.
-			inlineFields := append(path[:len(path):len(path)], field.Name)
+			inlineFields := append(slices.Clip(path), field.Name)
 			if d, ok := l.decoding[fieldType]; ok {
 				if len(parts) <= d.depth {
 					// the method stopRecursion stops this field: its type is already being decoded with these parts.
@@ -604,10 +606,10 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	keyType := v.Type().Key()
 	valueType := v.Type().Elem()
 	if keyType.Kind() != reflect.String {
-		return fmt.Errorf("unable to unmarshal a map with a key that is not a string")
+		return errors.New("unable to unmarshal a map with a key that is not a string")
 	}
 	if valueType.Kind() == reflect.Map {
-		return fmt.Errorf("unable to unmarshal a map of a map, it's not a determinist datamodel")
+		return errors.New("unable to unmarshal a map of a map, it's not a determinist datamodel")
 	}
 	valMap := v
 	if v.IsNil() {
