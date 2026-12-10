@@ -511,6 +511,29 @@ func TestPossiblePrefix(t *testing.T) {
 	}
 }
 
+func TestGuessPrefixThroughSharedRings(t *testing.T) {
+	// These rings are the ones newRing builds for 64 struct types, each with two inline pointers to the next one and a
+	// field X, the last one having only a field Z. The rings of the two pointers share their children,
+	// so 2^64 paths lead to the field Z.
+	children := []*ring{{kind: leaf, value: "Z"}}
+	for i := 0; i < 64; i++ {
+		next := children
+		children = []*ring{
+			{kind: nodeSquashed, children: next},
+			{kind: nodeSquashed, children: next},
+			{kind: leaf, value: "X"},
+		}
+	}
+	r := &ring{kind: root, children: children}
+	// Before the fix, the search went through every path, and guessPrefix never returned.
+	prefix, err := guessPrefix([]string{"K", "Y"}, r)
+	assert.NoError(t, err)
+	assert.Empty(t, prefix)
+	// The field Z is only reached through shared rings, and it is still found through several paths.
+	_, err = guessPrefix([]string{"K", "Z"}, r)
+	assert.EqualError(t, err, "too many possibilities available when choosing the key 'K'")
+}
+
 func TestGuessPrefix(t *testing.T) {
 	testSuites := []struct {
 		title  string

@@ -260,12 +260,22 @@ func guessPrefix(parts []string, r *ring) (string, error) {
 
 func bfs(parts []string, r *ring) (string, error) {
 	nodes := []*ring{r}
+	// treatments counts the treatments of each ring. The rings built for the same struct type share their children
+	// (see newRing), so a ring can be reached through a number of inline fields growing exponentially with their depth.
+	// A ring is treated the same way whatever the path reaching it, so it brings the same number of paths each time:
+	// after two treatments, either it brought none, or the search has already returned the error for several paths.
+	// So a ring is only treated twice.
+	treatments := make(map[*ring]int)
 	var result string
 	var paths uint64 = 0
 	for len(nodes) > 0 {
 		current := nodes[0]
 		// Remove the first element of the file, since it is currently treated
 		nodes = nodes[1:]
+		if treatments[current] == 2 {
+			continue
+		}
+		treatments[current]++
 		if len(current.value) == 0 {
 			// in that case we are putting all its children to be treated.
 			nodes = append(nodes, current.children...)
