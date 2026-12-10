@@ -24,9 +24,11 @@ var defaultTagSupported = []string{
 // Note: for the moment, customize the way to decode a type may not work when using a map.
 // The main reason is because the system is then not able to determinate which key it has to use when unmarshalling a map.
 //
-// UnmarshalEnv is only called for an element of a slice, or for a field with the omitempty option,
-// when an environment variable is named after the parts, or starts with them followed by an underscore.
-// A variable only adding letters to their name, like APP_PASSWORDFILE for the parts APP and PASSWORD, isn't enough.
+// For an element of a slice, or a field with the omitempty option that isn't inline (or squash),
+// UnmarshalEnv is only called when an environment variable is named after the parts,
+// or starts with them followed by an underscore. A variable only adding letters to their name,
+// like APP_PASSWORDFILE for the parts APP and PASSWORD, isn't enough.
+// In the other cases, like a field without the omitempty option, it's always called.
 type Unmarshaler interface {
 	UnmarshalEnv(parts []string) error
 }
@@ -56,9 +58,9 @@ type Marshaler interface {
 // "json", "yaml" and "mapstructure" name in the field tag.
 // If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
 // A field with the omitempty option is only decoded, and so a pointer only initialized,
-// when an environment variable can be decoded into it: a variable named after a string, a bool, an integer
-// or a float (or a value implementing encoding.TextUnmarshaler), a variable of the first element of a slice
-// (like APP_HOSTS_0, or APP_HOSTS_0_NAME for a slice of struct),
+// when an environment variable can be decoded into it: a variable named after a string, a bool,
+// an integer (except a uintptr) or a float (or a value implementing encoding.TextUnmarshaler),
+// a variable of the first element of a slice (like APP_HOSTS_0, or APP_HOSTS_0_NAME for a slice of struct),
 // a variable starting with the name of a struct or a map followed by an underscore,
 // or any of them for a value implementing Unmarshaler. The inline (or squash) fields of a struct
 // are decoded with the name of the struct, so the variables they read count for the struct too.

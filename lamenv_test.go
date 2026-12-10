@@ -901,6 +901,23 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "omitempty ignores an Unmarshaler when no variable is named after it or starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom  *valueString  `json:"custom,omitempty"`
+				Customs []valueString `json:"customs,omitempty"`
+			}{},
+			env: map[string]string{
+				// these variables only add letters to the name of the field or of the first element of the slice.
+				"PREFIX_MATCH_CUSTOMFILE":    "x",
+				"PREFIX_MATCH_CUSTOMS_0FILE": "x",
+			},
+			result: &struct {
+				Custom  *valueString  `json:"custom,omitempty"`
+				Customs []valueString `json:"customs,omitempty"`
+			}{},
+		},
+		{
 			title: "omitempty ignores a variable named after a struct",
 			parts: []string{"PREFIX_MATCH"},
 			config: &struct {
@@ -1093,6 +1110,24 @@ func TestUnmarshal(t *testing.T) {
 			},
 			result: &struct {
 				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct when its field named inline isn't inlined",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Named *struct {
+					Mode string `json:"inline"`
+				} `json:"named,omitempty"`
+			}{},
+			// only the options of a tag make a field inline: the field Mode reads PREFIX_MATCH_NAMED_INLINE.
+			env: map[string]string{
+				"PREFIX_MATCH_NAMED": "x",
+			},
+			result: &struct {
+				Named *struct {
+					Mode string `json:"inline"`
+				} `json:"named,omitempty"`
 			}{},
 		},
 		{

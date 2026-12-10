@@ -260,20 +260,21 @@ func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect
 	} else {
 		ptr = reflect.PointerTo(t)
 	}
+	// the interfaces come first, like in the method decode.
 	switch {
 	case ptr.Implements(unmarshalerType):
 		return contains(parts)
 	case ptr.Implements(textUnmarshalerType):
 		_, _, exist := lookupEnv(parts)
 		return exist
-	case t.Kind() == reflect.Slice:
-		return contains(append(parts, "0"))
-	case t.Kind() == reflect.Map:
-		return containsPrefix(parts)
-	case t.Kind() == reflect.Struct:
-		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
 	}
 	switch t.Kind() {
+	case reflect.Slice:
+		return contains(append(parts, "0"))
+	case reflect.Map:
+		return containsPrefix(parts)
+	case reflect.Struct:
+		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
 	case reflect.String, reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
