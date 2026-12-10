@@ -321,7 +321,15 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			continue
 		}
 		keyVariable := buildEnvVariable(append(parts, keyString))
+		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
+		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		value := reflect.Indirect(reflect.New(valueType))
+		if existing := valMap.MapIndex(key); existing.IsValid() {
+			// Like a struct field or an element of a slice, the value of a key already in the map is decoded in place:
+			// the variables read update it, and what they don't set keeps its value, even when the key is found through
+			// a variable that its value doesn't read.
+			value.Set(existing)
+		}
 		read, err := l.decodeMapValue(value, append(parts, keyString))
 		if err != nil {
 			return err
@@ -339,8 +347,6 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			}
 			readBy[variable] = keyString
 		}
-		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
-		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		valMap.SetMapIndex(key, value)
 	}
 	for _, u := range unresolved {

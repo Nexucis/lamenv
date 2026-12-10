@@ -70,6 +70,8 @@ type Marshaler interface {
 // Only the variables named after a key, or starting with its name followed by an underscore, count for this key,
 // so a variable read for every key, like a section they share, doesn't fail. A map in such a section is only filled
 // for the first key reading it, since a map only looks at the variables not read yet.
+// The value of a key already in the map is decoded in place, like a struct field: the variables read update it,
+// and what they don't set keeps its value.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1

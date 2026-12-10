@@ -1954,6 +1954,63 @@ func TestUnmarshalMapDropsTheVariablesReadByItsKeys(t *testing.T) {
 	}
 }
 
+func TestUnmarshalMapFillsTheKeysAlreadyThere(t *testing.T) {
+	// Like a struct field or an element of a slice (see TestUnmarshalWithOverriding), the value of a key already in
+	// the map is decoded in place: the variables read update it, and what they don't set keeps its value.
+	type entry struct {
+		L []string `json:"l"`
+		B string   `json:"b"`
+	}
+	type withAddress struct {
+		A address `json:"a"`
+		B string  `json:"b"`
+	}
+	testSuites := []struct {
+		title string
+		// config is the map to decode the environment variables into, already filled.
+		config interface{}
+		env    map[string]string
+		result interface{}
+	}{
+		{
+			title:  "variable read",
+			config: &map[string]entry{"k": {L: []string{"a", "b"}, B: "keep"}},
+			env:    map[string]string{"FILL_K_L_0": "x"},
+			result: &map[string]entry{"k": {L: []string{"x", "b"}, B: "keep"}},
+		},
+		{
+			title:  "pointer",
+			config: &map[string]*entry{"k": {B: "keep"}},
+			env:    map[string]string{"FILL_K_L_0": "x"},
+			result: &map[string]*entry{"k": {L: []string{"x"}, B: "keep"}},
+		},
+		{
+			title:  "key found through a variable it doesn't read",
+			config: &map[string]withAddress{"k": {A: address{Host: "h", Port: "1"}, B: "keep"}},
+			// The parser sees the field port of the address, while the decoder only reads FILL_K_A.
+			// So the key "k" is decoded, without reading anything.
+			env:    map[string]string{"FILL_K_A_PORT": "2"},
+			result: &map[string]withAddress{"k": {A: address{Host: "h", Port: "1"}, B: "keep"}},
+		},
+		{
+			title:  "new key",
+			config: &map[string]entry{"k": {B: "keep"}},
+			env:    map[string]string{"FILL_J_B": "new"},
+			result: &map[string]entry{"k": {B: "keep"}, "j": {B: "new"}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			if assert.NoError(t, Unmarshal(test.config, []string{"FILL"})) {
+				assert.Equal(t, test.result, test.config)
+			}
+		})
+	}
+}
+
 func TestUnmarshalEveryNativeKind(t *testing.T) {
 	// Each kind the method decodeNative decodes reads its variable.
 	type natives struct {
