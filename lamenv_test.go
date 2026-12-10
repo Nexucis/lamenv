@@ -2011,6 +2011,29 @@ func TestUnmarshalMapFillsTheKeysAlreadyThere(t *testing.T) {
 	}
 }
 
+func TestUnmarshalMapWithKeyOfNamedType(t *testing.T) {
+	// The type of the keys can be any type whose kind is string, not only the type string.
+	type name string
+	type value struct {
+		B bool `json:"b"`
+	}
+	t.Run("value decoded", func(t *testing.T) {
+		t.Setenv("NAMED_K_B", "true")
+		c := map[name]value{"j": {B: true}}
+		assert.NotPanics(t, func() {
+			assert.NoError(t, Unmarshal(&c, []string{"NAMED"}))
+		})
+		assert.Equal(t, map[name]value{"j": {B: true}, "k": {B: true}}, c)
+	})
+	t.Run("value not decoded", func(t *testing.T) {
+		t.Setenv("NAMED_K_B", "maybe")
+		c := map[name]value{}
+		assert.NotPanics(t, func() {
+			assert.ErrorContains(t, Unmarshal(&c, []string{"NAMED"}), `parsing "maybe": invalid syntax`)
+		})
+	})
+}
+
 func TestUnmarshalEveryNativeKind(t *testing.T) {
 	// Each kind the method decodeNative decodes reads its variable.
 	type natives struct {

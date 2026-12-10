@@ -321,7 +321,8 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			continue
 		}
 		keyVariable := buildEnvVariable(append(parts, keyString))
-		key := reflect.Indirect(reflect.New(reflect.TypeOf("")))
+		// The key has the type of the keys of the map, which can be a named type whose kind is string.
+		key := reflect.Indirect(reflect.New(keyType))
 		key.SetString(strings.TrimSpace(strings.ToLower(keyString)))
 		value := reflect.Indirect(reflect.New(valueType))
 		if existing := valMap.MapIndex(key); existing.IsValid() {
