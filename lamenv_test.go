@@ -1157,6 +1157,8 @@ func TestLamenv_UnmarshalSeveralTimes(t *testing.T) {
 		assert.NoError(t, l.Unmarshal(&c, []string{"TWICE"}))
 		// Before the fix, the second call didn't see the variable, since the first call read it.
 		assert.Equal(t, map[string]value{"k": {X: 1}}, c, "call %d", i)
+		// The call drops the list of the variables not read when it ends.
+		assert.Nil(t, l.env, "call %d", i)
 	}
 }
 
@@ -1275,6 +1277,56 @@ func TestLamenv_UnmarshalFromTextUnmarshaler(t *testing.T) {
 	assert.Equal(t, 1, v.NA.X)
 	// Like a call made by a type implementing Unmarshaler, it goes on with the variables not read yet.
 	assert.Equal(t, map[string]int{"b": 2}, v.T.M)
+}
+
+// copiedLamenv is the copy of reentrantLamenv that copyingMapField decodes its map with.
+var copiedLamenv *Lamenv
+
+// copyingMapField implements Unmarshaler by decoding a map with a copy of the Lamenv decoding the struct holding it,
+// made during the call. It keeps the copy in copiedLamenv.
+type copyingMapField struct {
+	M map[string]int
+}
+
+func (c *copyingMapField) UnmarshalEnv(parts []string) error {
+	copied := *reentrantLamenv
+	copiedLamenv = &copied
+	return copiedLamenv.Unmarshal(&c.M, parts)
+}
+
+func TestLamenv_UnmarshalFromUnmarshalerWithACopy(t *testing.T) {
+	type value struct {
+		MA struct {
+			X int `json:"x"`
+		} `json:"m_a"`
+		C copyingMapField `json:"m"`
+	}
+	t.Setenv("COPY_M_A_X", "1")
+	t.Setenv("COPY_M_B", "2")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
+	assert.Equal(t, 1, v.MA.X)
+	// Unlike the same Lamenv (see TestLamenv_UnmarshalFromUnmarshalerSkipsTheReadsBeforeIt), a copy is another Lamenv,
+	// even when it's made during the call: its map sees COPY_M_A_X, read by the field m_a before.
+	assert.Equal(t, map[string]int{"a_x": 1, "b": 2}, v.C.M)
+}
+
+func TestLamenv_UnmarshalWithACopyKeptAfterTheCall(t *testing.T) {
+	type value struct {
+		C copyingMapField `json:"m"`
+	}
+	t.Setenv("COPY_M_A", "1")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
+	assert.Equal(t, map[string]int{"a": 1}, v.C.M)
+	// Like a new Lamenv, the copy made during the call starts its next call with every variable set:
+	// COPY_M_A, read during the call, and COPY_M_B, set after it.
+	t.Setenv("COPY_M_B", "2")
+	m := map[string]int{}
+	assert.NoError(t, copiedLamenv.Unmarshal(&m, []string{"COPY", "M"}))
+	assert.Equal(t, map[string]int{"a": 1, "b": 2}, m)
 }
 
 // panicField implements Unmarshaler by panicking.

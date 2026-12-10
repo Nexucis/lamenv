@@ -108,7 +108,12 @@ func Marshal(object interface{}, parts []string) error {
 // A Lamenv can be used for several calls, one after the other, but not by several goroutines at the same time,
 // since the method Unmarshal keeps the state of the call in progress in it.
 // The function Unmarshal of the package uses a new Lamenv for each call, so several goroutines can call it.
+// A copy of a Lamenv is another Lamenv with the same configuration, even when it's made during a call:
+// its calls don't go on with the calls of the Lamenv it was copied from.
 type Lamenv struct {
+	// owner is the Lamenv whose call of the method Unmarshal is in progress, nil between calls.
+	// A copy made during a call gets the state of that call, but isn't its owner.
+	owner *Lamenv
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
@@ -138,14 +143,17 @@ func New() *Lamenv {
 // Each call starts with every environment variable set at that time as not read, whatever an earlier call read.
 // A call made during the decoding, by a type implementing Unmarshaler or encoding.TextUnmarshaler with the same
 // Lamenv, goes on with the call in progress: the variables read before it, or by it, are not read again by a map.
+// A copy of the Lamenv isn't the same Lamenv, even when it's made during the call: its calls start like the calls
+// of a new one.
 func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
-	if l.env == nil {
-		// The call isn't made during another call: it owns the list of the variables not read yet,
-		// which starts with every environment variable, whatever an earlier call read,
-		// and drops it when it ends, even on a panic.
-		// A call made during the decoding goes on with the variables not read yet.
-		l.env = environ()
-		defer func() { l.env = nil }()
+	if l.owner != l {
+		// No call of this Lamenv is in progress: the call owns the state of the decoding. It starts with every
+		// environment variable as not read, whatever an earlier call read, and drops the list of these variables
+		// when it ends, even on a panic. A call made during the decoding goes on with the variables not read yet.
+		// The state starts empty, and only the configuration is kept, so a copy made during a call of another Lamenv
+		// doesn't go on with that call. A new configuration field has to be kept here.
+		*l = Lamenv{tagSupports: l.tagSupports, owner: l, env: environ()}
+		defer func() { l.owner, l.env = nil, nil }()
 	}
 	return l.decode(reflect.ValueOf(object), parts)
 }
