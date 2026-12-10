@@ -2,7 +2,6 @@ package lamenv
 
 import (
 	"encoding"
-	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -15,7 +14,7 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 	// ptr will be used to try if the value is implementing the interface Marshaler.
 	// if it's the case then, the implementation of the interface has the priority.
 	ptr := value
-	if v.Kind() == reflect.Ptr {
+	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return nil
 		}
@@ -144,8 +143,8 @@ func isZero(v reflect.Value) bool {
 		return len(v.String()) == 0
 	case reflect.Interface:
 		// An interface holding a nil pointer is zero, like the nil pointer.
-		return v.IsNil() || v.Elem().Kind() == reflect.Ptr && v.Elem().IsNil()
-	case reflect.Ptr:
+		return v.IsNil() || v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()
+	case reflect.Pointer:
 		return v.IsNil()
 	case reflect.Slice:
 		return v.Len() == 0
@@ -212,7 +211,7 @@ func zeroByMethod(v reflect.Value) (zero, ok, panicked bool) {
 		}
 		v = v.Elem()
 	}
-	if v.Kind() == reflect.Ptr && v.IsNil() {
+	if v.Kind() == reflect.Pointer && v.IsNil() {
 		return false, false, false
 	}
 	if !v.CanInterface() {
@@ -257,7 +256,7 @@ func nativeToString(value reflect.Value) string {
 	case reflect.String:
 		return value.String()
 	case reflect.Bool:
-		return fmt.Sprintf("%t", value.Bool())
+		return strconv.FormatBool(value.Bool())
 	case reflect.Int,
 		reflect.Int8,
 		reflect.Int16,
@@ -266,13 +265,13 @@ func nativeToString(value reflect.Value) string {
 		if value.Type() == durationType {
 			return time.Duration(value.Int()).String()
 		}
-		return fmt.Sprintf("%d", value.Int())
+		return strconv.FormatInt(value.Int(), 10)
 	case reflect.Uint,
 		reflect.Uint8,
 		reflect.Uint16,
 		reflect.Uint32,
 		reflect.Uint64:
-		return fmt.Sprintf("%d", value.Uint())
+		return strconv.FormatUint(value.Uint(), 10)
 	case reflect.Float32,
 		reflect.Float64:
 		return formatFloat(value.Float(), value.Type().Bits())
