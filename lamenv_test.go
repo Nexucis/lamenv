@@ -2872,7 +2872,7 @@ func TestMarshal(t *testing.T) {
 				"B2":    "123",
 				"B3":    "456789",
 				"C":     "true",
-				"D":     "1.000000",
+				"D":     "1",
 				"TITLE": "my title",
 			},
 		},
@@ -2913,7 +2913,7 @@ func TestMarshal(t *testing.T) {
 				"B_2":   "123",
 				"B3":    "456789",
 				"C":     "true",
-				"D":     "1.000000",
+				"D":     "1",
 				"TITLE": "my title",
 			},
 		},
@@ -3035,7 +3035,7 @@ func TestMarshal(t *testing.T) {
 			},
 			result: map[string]string{
 				"MAP_LOL":        "5",
-				"MAP2_SUPER_FUN": "1.000000",
+				"MAP2_SUPER_FUN": "1",
 			},
 		},
 		{
@@ -4614,4 +4614,46 @@ func TestLamenv_UnmarshalInvalidObjectFromUnmarshaler(t *testing.T) {
 	// variables, also the map, which only looks at the variables not read yet.
 	assert.Equal(t, map[string]string{"k": "v"}, s.M)
 	assert.Equal(t, "x", s.A)
+}
+
+func TestMarshalFloat(t *testing.T) {
+	type f64 = struct {
+		F float64 `json:"f"`
+	}
+	type f32 = struct {
+		F float32 `json:"f"`
+	}
+	testSuite := []struct {
+		name string
+		// object is what is written, and empty is a new value of the same type to read it back into.
+		object interface{}
+		empty  interface{}
+		want   string
+	}{
+		{name: "decimals", object: &f64{F: 1.23456789}, empty: &f64{}, want: "1.23456789"},
+		{name: "small", object: &f64{F: 1.23456789e-7}, empty: &f64{}, want: "1.23456789e-07"},
+		{name: "integer", object: &f64{F: 1e6}, empty: &f64{}, want: "1000000"},
+		{name: "large", object: &f64{F: 1e21}, empty: &f64{}, want: "1e+21"},
+		{name: "one", object: &f64{F: 1}, empty: &f64{}, want: "1"},
+		{name: "zero", object: &f64{F: 0}, empty: &f64{}, want: "0"},
+		{name: "negative", object: &f64{F: -2.5}, empty: &f64{}, want: "-2.5"},
+		{name: "float32", object: &f32{F: 0.1}, empty: &f32{}, want: "0.1"},
+		{name: "float32 small", object: &f32{F: 1e-7}, empty: &f32{}, want: "1e-07"},
+		{name: "smallest decimal", object: &f64{F: 1e-6}, empty: &f64{}, want: "0.000001"},
+		{name: "float32 smallest decimal", object: &f32{F: 1e-6}, empty: &f32{}, want: "0.000001"},
+		{name: "largest decimal", object: &f64{F: math.Nextafter(1e21, 0)}, empty: &f64{}, want: "999999999999999900000"},
+		{name: "float32 large", object: &f32{F: 1e21}, empty: &f32{}, want: "1e+21"},
+		{name: "infinity", object: &f64{F: math.Inf(1)}, empty: &f64{}, want: "+Inf"},
+		{name: "nan", object: &f64{F: math.NaN()}, empty: &f64{}, want: "NaN"},
+	}
+	for _, test := range testSuite {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("FLOAT_F", "")
+			require.NoError(t, Marshal(test.object, []string{"FLOAT"}))
+			assert.Equal(t, test.want, os.Getenv("FLOAT_F"))
+			require.NoError(t, Unmarshal(test.empty, []string{"FLOAT"}))
+			// assert.Equal would treat NaN as different from itself, but fmt prints it as NaN.
+			assert.Equal(t, fmt.Sprint(test.object), fmt.Sprint(test.empty))
+		})
+	}
 }
