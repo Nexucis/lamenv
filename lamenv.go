@@ -78,6 +78,7 @@ func (e *InvalidUnmarshalError) Error() string {
 // or starting with it followed by an underscore for a slice of struct, like APP_HOSTS_0_NAME.
 // The indexes start at 0 and are written like Go writes an integer, without sign or leading zero:
 // the decoding stops at the first missing index.
+// An array is read the same way, and the variables of the indexes past its length are ignored.
 //
 // Struct fields are only unmarshalled if they are exported (have an
 // upper case first letter), and are unmarshalled using the field name
@@ -90,7 +91,7 @@ func (e *InvalidUnmarshalError) Error() string {
 // A field with the omitempty option is only decoded, and so a pointer only initialized,
 // when an environment variable can be decoded into it: a variable named after a string, a bool,
 // an integer (except a uintptr) or a float (or a value implementing encoding.TextUnmarshaler),
-// a variable of the first element of a slice (like APP_HOSTS_0, or APP_HOSTS_0_NAME for a slice of struct),
+// a variable of the first element of a slice or an array (like APP_HOSTS_0, or APP_HOSTS_0_NAME for a slice of struct),
 // a variable starting with the name of a struct or a map followed by an underscore,
 // or any of them for a value implementing Unmarshaler. The inline (or squash) fields of a struct
 // are decoded with the name of the struct, so the variables they read count for the struct too.
@@ -170,6 +171,9 @@ func Unmarshal(object interface{}, parts []string) error {
 // Maps and pointers (to struct, string, int, etc) are accepted as the object parameter.
 // A nil object or a nil pointer writes nothing.
 // A float is written with the shortest text that reads back as the same value, like 0.5, 1000000 or 1e-07.
+// An array is written like a slice: each element with its index, like APP_HOSTS_0, or APP_HOSTS_0_NAME for an array of struct.
+// Nothing is written for the kinds Unmarshal doesn't read: a complex, a chan, a func, an interface, a uintptr,
+// an unsafe pointer, or a pointer to a pointer. Marshal returns no error for them.
 //
 // Struct fields are only marshalled if they are exported (have an upper case
 // first letter), and are marshalled using the field name uppercased as the

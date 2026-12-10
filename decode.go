@@ -61,32 +61,42 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		return nil
 	}
 
-	switch v.Kind() {
-	case reflect.Map:
+	switch k := v.Kind(); {
+	case k == reflect.Map:
 		if err := l.decodeMap(v, parts); err != nil {
 			return err
 		}
-	case reflect.Slice:
+	case k == reflect.Slice, k == reflect.Array:
 		if err := l.decodeSlice(v, parts); err != nil {
 			return err
 		}
-	case reflect.Struct:
+	case k == reflect.Struct:
 		if err := l.decodeStruct(v, parts); err != nil {
 			return err
 		}
-	case reflect.String, reflect.Bool,
-		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
+	case isNativeKind(k):
 		if variable, input, exist := lookupEnv(parts); exist {
 			l.consume(variable)
 			return l.decodeNative(v, input)
 		}
 	}
-	// The method decodeNative doesn't decode the other kinds, like an interface, an array, or a pointer pointed to
+	// The method decodeNative doesn't decode the other kinds, like an interface, a complex, or a pointer pointed to
 	// by another one, since only one pointer is followed. So the variable named after the parts is not read:
 	// it can then be read to decode another key of a map.
 	return nil
+}
+
+// isNativeKind returns true for the kinds that the method decodeNative reads from one environment variable:
+// a string, a bool, an integer (except a uintptr) and a float.
+func isNativeKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
 }
 
 func (l *Lamenv) decodeNative(v reflect.Value, input string) error {
@@ -212,12 +222,18 @@ func (l *Lamenv) decodeFloat(v reflect.Value, input string) error {
 //	<PREFIX>_<SLICE_INDEX>(_<SUFFIX>)?
 //
 // This syntax is the only one that is able to manage smoothly every existing type in Golang and it is a determinist syntax.
+// An array is decoded the same way, up to its length: the variables of the indexes past it are ignored.
 func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 	sliceType := v.Type().Elem()
 	// While we are able to find an environment variable that is starting by <PREFIX>_<SLICE_INDEX>
 	// then it will create a new item in a slice and will use the next recursive loop to set it.
 	i := 0
-	for ok := contains(append(parts, strconv.Itoa(i))); ok; ok = contains(append(parts, strconv.Itoa(i))) {
+	isArray := v.Kind() == reflect.Array
+	// An array stops at its length, without looking for the variables past it.
+	hasNext := func() bool {
+		return (!isArray || i < v.Len()) && contains(append(parts, strconv.Itoa(i)))
+	}
+	for ok := hasNext(); ok; ok = hasNext() {
 		if stop, err := l.stopRecursion(sliceType, append(parts, strconv.Itoa(i))); stop || err != nil {
 			// The element has a self-referencing type, and its prefix is decoded through another field
 			// or no environment variable can be read into it. Like a missing index, it ends the slice.
@@ -413,8 +429,8 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 		if ptr.Implements(unmarshaler) || ptr.Implements(textUnmarshaler) {
 			return true
 		}
-		switch fieldType.Kind() {
-		case reflect.Struct:
+		switch k := fieldType.Kind(); {
+		case k == reflect.Struct:
 			// the decoding reaches this field through the inline fields of path.
 			inlineFields := append(path[:len(path):len(path)], field.Name)
 			if d, ok := l.decoding[fieldType]; ok {
@@ -431,10 +447,7 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 			if l.readsOwnVariable(fieldType, parts, inlineFields, seen) {
 				return true
 			}
-		case reflect.String, reflect.Bool,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-			reflect.Float32, reflect.Float64:
+		case isNativeKind(k):
 			return true
 		}
 	}
@@ -517,12 +530,12 @@ var (
 // named after the parts. It follows the way the method decode reads each type:
 //   - a string, a bool, an integer or a float, except a uintptr, or a type implementing encoding.TextUnmarshaler,
 //     reads the variable named after the parts;
-//   - a slice reads its elements from the index 0, and stops at the first missing one;
+//   - a slice reads its elements from the index 0, and stops at the first missing one, an array also at its length;
 //   - a type implementing Unmarshaler can read the variable named after the parts,
 //     or the ones starting with them followed by an underscore;
 //   - a struct or a map reads the variables starting with the parts followed by an underscore;
 //   - a struct also reads what its inline (or squash) fields read, since they are decoded with the same parts;
-//   - nothing is decoded into the other kinds, like an array, an interface or a complex.
+//   - nothing is decoded into the other kinds, like an interface or a complex.
 //
 // For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
 // hasVariable then returns true, while nothing is decoded into the value.
@@ -545,21 +558,19 @@ func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect
 		_, _, exist := lookupEnv(parts)
 		return exist
 	}
-	switch t.Kind() {
-	case reflect.Slice:
-		return contains(append(parts, "0"))
-	case reflect.Map:
+	switch k := t.Kind(); {
+	case k == reflect.Slice, k == reflect.Array:
+		// nothing is decoded into a zero-length array.
+		return (k == reflect.Slice || t.Len() > 0) && contains(append(parts, "0"))
+	case k == reflect.Map:
 		return containsPrefix(parts)
-	case reflect.Struct:
+	case k == reflect.Struct:
 		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
-	case reflect.String, reflect.Bool,
-		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
+	case isNativeKind(k):
 		_, _, exist := lookupEnv(parts)
 		return exist
 	}
-	// The method decodeNative decodes no other kind, like an interface, an array, a complex or a pointer to a pointer.
+	// The method decodeNative decodes no other kind, like an interface, a complex or a pointer to a pointer.
 	return false
 }
 

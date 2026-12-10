@@ -37,20 +37,21 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 		return os.Setenv(buildEnvVariable(parts), string(raw))
 	}
 
-	switch v.Kind() {
-	case reflect.Map:
+	// the kinds that Unmarshal doesn't read, like a complex or an interface, write nothing.
+	switch k := v.Kind(); {
+	case k == reflect.Map:
 		if err := l.encodeMap(v, parts); err != nil {
 			return err
 		}
-	case reflect.Slice:
+	case k == reflect.Slice, k == reflect.Array:
 		if err := l.encodeSlice(v, parts); err != nil {
 			return err
 		}
-	case reflect.Struct:
+	case k == reflect.Struct:
 		if err := l.encodeStruct(v, parts); err != nil {
 			return err
 		}
-	default:
+	case isNativeKind(k):
 		return l.encodeNative(v, buildEnvVariable(parts))
 	}
 	return nil
@@ -61,7 +62,7 @@ func (l *Lamenv) encodeNative(value reflect.Value, input string) error {
 }
 
 func (l *Lamenv) encodeSlice(value reflect.Value, parts []string) error {
-	if value.IsNil() {
+	if value.Kind() == reflect.Slice && value.IsNil() {
 		return nil
 	}
 	for i := 0; i < value.Len(); i++ {
@@ -173,7 +174,7 @@ func nativeToString(value reflect.Value) string {
 		reflect.Int32,
 		reflect.Int64:
 		if value.Type() == durationType {
-			return value.Interface().(time.Duration).String()
+			return time.Duration(value.Int()).String()
 		}
 		return fmt.Sprintf("%d", value.Int())
 	case reflect.Uint,
