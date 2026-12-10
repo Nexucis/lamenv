@@ -63,7 +63,7 @@ type Marshaler interface {
 // followed by an underscore, or the variable named after its prefix when an inline (or squash) field reads it,
 // like a field implementing encoding.TextUnmarshaler. A value that isn't decoded is left as it is when it's a pointer
 // (a nil pointer stays nil), ends the slice like a missing index when it's an element of a slice, and is added
-// with the zero value of its type when it's the value of a map key.
+// with the zero value of its type when it's the value of a new map key.
 // As the variable of another field can start with the prefix of the value, like APP_NEXT_HOP for the field next,
 // such a value can be decoded with nothing in it.
 // When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
