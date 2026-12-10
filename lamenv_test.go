@@ -257,6 +257,45 @@ func (n *labelNode) UnmarshalEnv(parts []string) error {
 // labelNodePointer is a pointer to labelNode, but it has no method itself.
 type labelNodePointer *labelNode
 
+// claimedNode reads the variable named after it through its inline field Name.
+// Its fields Label, Next and Alias have the same name, given by different tags, so they lead to the same prefix.
+type claimedNode struct {
+	Name  nodeName          `json:"name,inline"`
+	Label string            `json:"next"`
+	Next  *claimedNode      `yaml:"next"`
+	Alias *claimedNodeAlias `mapstructure:"next"`
+}
+
+// claimedNodeAlias only reads the variable named after it through its inline field Node.
+type claimedNodeAlias struct {
+	Node claimedNode `json:",inline"`
+}
+
+// claimingNode is like claimedNode without the field Label, so its field Next reads the variable first.
+type claimingNode struct {
+	Name  nodeName           `json:"name,inline"`
+	Next  *claimingNode      `yaml:"next"`
+	Alias *claimingNodeAlias `mapstructure:"next"`
+}
+
+type claimingNodeAlias struct {
+	Node claimingNode `json:",inline"`
+}
+
+// relabeledNode is like claimedNode without the field Next, so its field Alias reads the variable after Label.
+// The variables of its field Z, of type interface{}, find a key of its map Children without being read.
+type relabeledNode struct {
+	Name     nodeName                      `json:"name,inline"`
+	Label    string                        `json:"next"`
+	Alias    *relabeledNodeAlias           `yaml:"next"`
+	Z        interface{}                   `json:"z"`
+	Children map[string]relabeledNodeAlias `json:"children"`
+}
+
+type relabeledNodeAlias struct {
+	Node relabeledNode `json:",inline"`
+}
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -752,6 +791,56 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 			},
 			// each prefix is only decoded through the field A, which comes first.
 			result: chainOfA(60),
+		},
+		{
+			title:  "variable named after a pointer only read by an inline field of a type decoded with this prefix through another field",
+			config: &claimedNodeAlias{},
+			env: map[string]string{
+				"REC": "root",
+				// Label reads it, then Next reads it again through its field Name, so without reading a new variable.
+				// Alias would only read it through its field Node, which isn't decoded: the prefix is decoded through Next.
+				"REC_NEXT": "next",
+			},
+			result: &claimedNodeAlias{Node: claimedNode{
+				Name:  nodeName{Value: "root"},
+				Label: "next",
+				Next:  &claimedNode{Name: nodeName{Value: "next"}},
+			}},
+		},
+		{
+			title:  "variable named after a pointer only read by an inline field of a type reading it with this prefix through another field",
+			config: &claimingNodeAlias{},
+			env: map[string]string{
+				"REC": "root",
+				// Next reads it first. Alias can read it through its field Node, which is decoded to return the error.
+				"REC_NEXT": "next",
+			},
+			err: "the environment variables starting with REC_NEXT can be read through several fields of lamenv.claimingNode: " +
+				"'Next' and 'Alias.Node'",
+		},
+		{
+			title:  "variable named after a pointer only read by an inline field, in the value of a map key decoded twice",
+			config: &relabeledNodeAlias{},
+			env: map[string]string{
+				// Label reads it, then Alias reads it again through its field Node: the prefix is decoded through Alias.Node,
+				// each time the key "k" is decoded.
+				"REC_CHILDREN_K_NEXT": "next",
+				// They can only be the field Z of the key "k", but nothing is read for a field of type interface{}.
+				// So if the key "k" is decoded for each variable, it is decoded again after REC_CHILDREN_K_NEXT was read,
+				// whatever the order of the variables.
+				"REC_CHILDREN_K_Z_X": "1",
+				"REC_CHILDREN_K_Z_Y": "1",
+			},
+			result: &relabeledNodeAlias{Node: relabeledNode{Children: map[string]relabeledNodeAlias{
+				"k": {Node: relabeledNode{
+					Label: "next",
+					Alias: &relabeledNodeAlias{Node: relabeledNode{
+						Name:     nodeName{Value: "next"},
+						Children: map[string]relabeledNodeAlias{},
+					}},
+					Children: map[string]relabeledNodeAlias{},
+				}},
+			}}},
 		},
 		{
 			title: "map of types inlined into each other",

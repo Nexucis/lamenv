@@ -69,8 +69,10 @@ type sharedChildren struct {
 // inlined contains the struct types inlined one into the other since the last ring with a value.
 func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 	if containsItself(t) {
-		// No environment variable can be decoded into a slice only containing slices of itself, like "type S []S".
+		// The elements of a slice only containing slices of itself, like "type S []S", never end with a value.
 		// So the ring is left without children, which also stops the recursion.
+		// The decoder can still read such a slice from one variable through encoding.TextUnmarshaler,
+		// but the parser doesn't model the types read this way yet (see the note in the docs of Unmarshaler).
 		return
 	}
 	switch t.Kind() {

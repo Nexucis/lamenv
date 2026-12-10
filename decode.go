@@ -265,11 +265,12 @@ type decodedPrefix struct {
 }
 
 // fieldPath returns the path of the Go fields leading to the value being decoded
-// from the outermost occurrence of the struct type d, like "A.B".
+// from the outermost occurrence of the struct type d, like "A.B", followed by the given inline fields, if any.
 // The names of the Go fields tell apart the fields leading to the same prefix,
 // like a field inlined into a struct having a field with the same name, or two fields with the same tag.
-func (l *Lamenv) fieldPath(d *structDecoding) string {
-	return strings.Join(l.fields[d.outermost:], ".")
+func (l *Lamenv) fieldPath(d *structDecoding, inlineFields ...string) string {
+	// the full slice expression makes append copy the slice to add the inline fields, instead of writing into l.fields.
+	return strings.Join(append(l.fields[d.outermost:len(l.fields):len(l.fields)], inlineFields...), ".")
 }
 
 // stopRecursion reports whether decoding a value of type t must be stopped,
@@ -308,16 +309,23 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !containsPrefix(parts) {
 		// a struct reads the environment variables starting with its prefix followed by an underscore,
 		// and only reads the variable named after its prefix through an inline field.
-		if _, _, exist := lookupEnv(parts); !exist || !l.readsOwnVariable(t, len(parts), nil) {
+		if _, _, exist := lookupEnv(parts); !exist || !l.readsOwnVariable(t, parts, nil, nil) {
 			return true, nil
 		}
 	}
-	prefix := buildEnvVariable(parts)
+	return l.decodedThroughAnotherField(d, t, buildEnvVariable(parts), nil)
+}
+
+// decodedThroughAnotherField reports whether the prefix was decoded with a nested occurrence of the struct type t,
+// described by d, through another field than the one being decoded, followed by the given inline fields, if any.
+// The prefix is only decoded through the first field leading to it (see the method stopRecursion).
+// It returns an error if an environment variable was read through the first one, since it can be read through the others.
+func (l *Lamenv) decodedThroughAnotherField(d *structDecoding, t reflect.Type, prefix string, inlineFields []string) (bool, error) {
 	previous, ok := d.decoded[prefix]
 	if !ok {
 		return false, nil
 	}
-	fields := l.fieldPath(d)
+	fields := l.fieldPath(d, inlineFields...)
 	if previous.fields == fields {
 		// the same field is decoded again, like the value of a map key found by several environment variables.
 		return false, nil
@@ -332,10 +340,11 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 // It reads it through its inline (or squash) fields, which the method decodeStruct decodes with the same parts:
 // a field implementing Unmarshaler or encoding.TextUnmarshaler, a field holding a value decoded by the method decodeNative,
 // or a struct reading this variable through its own inline fields.
-// depth is the number of parts of the value: an inline struct whose type is already being decoded with as many parts
-// isn't decoded (see the method stopRecursion), so it doesn't read the variable.
+// An inline struct that the method stopRecursion stops without error doesn't read it: its type is already being decoded
+// with as many parts, or the parts were decoded through another field of its type without reading a variable.
+// path contains the names of the inline fields leading to t from the value being decoded, which tell its field apart.
 // seen contains the struct types already looked at, so that a struct inlined into itself is looked at once.
-func (l *Lamenv) readsOwnVariable(t reflect.Type, depth int, seen []reflect.Type) bool {
+func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string, seen []reflect.Type) bool {
 	if containsType(seen, t) {
 		return false
 	}
@@ -366,11 +375,20 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, depth int, seen []reflect.Type
 		}
 		switch fieldType.Kind() {
 		case reflect.Struct:
-			if d, ok := l.decoding[fieldType]; ok && depth <= d.depth {
-				// the method stopRecursion stops this field: its type is already being decoded with these parts.
-				continue
+			// the decoding reaches this field through the inline fields of path.
+			inlineFields := append(path[:len(path):len(path)], field.Name)
+			if d, ok := l.decoding[fieldType]; ok {
+				if len(parts) <= d.depth {
+					// the method stopRecursion stops this field: its type is already being decoded with these parts.
+					continue
+				}
+				if stop, err := l.decodedThroughAnotherField(d, fieldType, buildEnvVariable(parts), inlineFields); stop && err == nil {
+					// the method stopRecursion stops it too: the parts were decoded through another field of its type,
+					// without reading a variable. With an error, the decoding goes on to return it.
+					continue
+				}
 			}
-			if l.readsOwnVariable(fieldType, depth, seen) {
+			if l.readsOwnVariable(fieldType, parts, inlineFields, seen) {
 				return true
 			}
 		case reflect.String, reflect.Bool,
