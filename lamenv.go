@@ -45,13 +45,31 @@ type Marshaler interface {
 	MarshalEnv(parts []string) error
 }
 
+// An InvalidUnmarshalError describes an invalid object passed to Unmarshal.
+// The object must be a non-nil pointer or a non-nil map.
+type InvalidUnmarshalError struct {
+	// Type is the type of the object, nil when the object is nil.
+	Type reflect.Type
+}
+
+func (e *InvalidUnmarshalError) Error() string {
+	if e.Type == nil {
+		return "lamenv: Unmarshal(nil)"
+	}
+	if e.Type.Kind() != reflect.Pointer && e.Type.Kind() != reflect.Map {
+		return "lamenv: Unmarshal(non-pointer " + e.Type.String() + ")"
+	}
+	return "lamenv: Unmarshal(nil " + e.Type.String() + ")"
+}
+
 // Unmarshal is looking at the object to guess which environment variable is matching.
 //
 // Maps and pointers (to a struct, string, int, etc) are accepted as object.
 // A nil pointer within a struct is initialized, even when no environment variable is decoded into it,
 // except for a field with the omitempty option when no variable is found for it,
 // and for a self-referencing type (see below).
-// The object parameter must not be nil.
+// The object must be a non-nil pointer or a non-nil map, otherwise an *InvalidUnmarshalError is returned.
+// A map passed by value is filled in place.
 // The parts can be used to inject a prefix of the environment variable
 //
 // The elements of a slice are read from the variables named after their index, like APP_HOSTS_0 and APP_HOSTS_1,
@@ -145,6 +163,7 @@ func Unmarshal(object interface{}, parts []string) error {
 // Marshal serializes the value provided into a series of environment variable.
 // The series of environment variable generated will reflect the structure of the value itself
 // Maps and pointers (to struct, string, int, etc) are accepted as the object parameter.
+// A nil object or a nil pointer writes nothing.
 //
 // Struct fields are only marshalled if they are exported (have an upper case
 // first letter), and are marshalled using the field name uppercased as the
@@ -229,6 +248,18 @@ func New() *Lamenv {
 // A copy of the Lamenv isn't the same Lamenv, even when it's made during the call: its calls start like the calls
 // of a new one.
 func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
+	// It's checked first, so a call made during the decoding doesn't touch the state of the call in progress.
+	rv := reflect.ValueOf(object)
+	if !rv.IsValid() || (rv.Kind() != reflect.Pointer && rv.Kind() != reflect.Map) || rv.IsNil() {
+		return &InvalidUnmarshalError{Type: reflect.TypeOf(object)}
+	}
+	if rv.Kind() == reflect.Map {
+		// A map passed by value can't be set, so it's decoded through a new pointer to it: the same map is filled,
+		// also by a method UnmarshalEnv or UnmarshalText of its type.
+		ptr := reflect.New(rv.Type())
+		ptr.Elem().Set(rv)
+		rv = ptr
+	}
 	if l.call == nil || l.call.owner != l {
 		// No call of this Lamenv is in progress: the call owns the state of the decoding. It starts with every
 		// environment variable as not read, whatever an earlier call read, and drops the list of these variables
@@ -242,7 +273,7 @@ func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
 			l.call, l.env = nil, nil
 		}()
 	}
-	return l.decode(reflect.ValueOf(object), parts)
+	return l.decode(rv, parts)
 }
 
 // unmarshalCall is a call of the method Unmarshal, kept by the copies of the Lamenv made during the call.
@@ -265,7 +296,11 @@ func environ() map[string]bool {
 	return env
 }
 
+// Marshal writes the object as environment variables. A nil object or a nil pointer writes nothing.
 func (l *Lamenv) Marshal(object interface{}, parts []string) error {
+	if object == nil {
+		return nil
+	}
 	return l.encode(reflect.ValueOf(object), parts)
 }
 
