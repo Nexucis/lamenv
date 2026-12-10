@@ -2,7 +2,6 @@ package lamenv
 
 import (
 	"encoding"
-	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -139,6 +138,7 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 		s := strings.TrimSpace(input)
 		// Parsing with 64 bits returns a syntax error for a value that isn't a number,
 		// even when its first digits are out of the range of the field, which parsing with the size of the field doesn't.
+		// It still returns a range error when the first digits don't fit in 64 bits, since strconv.ParseInt stops there.
 		i, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
 			return err
@@ -155,7 +155,8 @@ func (l *Lamenv) decodeInt(v reflect.Value, input string) error {
 
 func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
 	s := strings.TrimSpace(input)
-	// like in the method decodeInt, parsing with 64 bits returns a syntax error for a value that isn't a number.
+	// like in the method decodeInt, parsing with 64 bits returns a syntax error for a value that isn't a number,
+	// unless its first digits don't fit in 64 bits.
 	i, err := strconv.ParseUint(s, 10, 64)
 	if err != nil {
 		if isNegativeInteger(s) {
@@ -171,11 +172,21 @@ func (l *Lamenv) decodeUInt(v reflect.Value, input string) error {
 	return nil
 }
 
-// isNegativeInteger returns true if s is a negative integer, including one too small for an int64.
+// isNegativeInteger returns true if s is a negative integer written in base 10, including one too small for an int64.
+// It looks at every character: strconv.ParseInt returns a range error as soon as the digits overflow 64 bits,
+// before reading the rest of the value, so it would take -99999999999999999999x for a number.
 func isNegativeInteger(s string) bool {
-	n, err := strconv.ParseInt(s, 10, 64)
-	isInteger := err == nil || errors.Is(err, strconv.ErrRange)
-	return isInteger && n < 0
+	digits := strings.TrimPrefix(s, "-")
+	if len(digits) == len(s) || digits == "" {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	// like for strconv.ParseInt, -0 is zero, not a negative number.
+	return strings.TrimLeft(digits, "0") != ""
 }
 
 func (l *Lamenv) decodeFloat(v reflect.Value, input string) error {

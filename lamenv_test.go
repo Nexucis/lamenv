@@ -857,11 +857,25 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err: strconv.ErrSyntax,
 		},
 		{
+			title:  "uint64 negative, not a number, starting with digits beyond the range of a uint64",
+			config: &struct{ A uint64 }{},
+			// strconv stops at the digit overflowing 64 bits, before reading the x.
+			env: map[string]string{"NUM_A": "-99999999999999999999x"},
+			err: strconv.ErrSyntax,
+		},
+		{
 			title:  "int8 not a number starting with too many digits",
 			config: &struct{ A int8 }{},
 			// its digits alone are out of the range of an int8, but the value isn't a number.
 			env: map[string]string{"NUM_A": "300ms"},
 			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "int8 not a number starting with digits beyond the range of an int64",
+			config: &struct{ A int8 }{},
+			// strconv stops at the digit overflowing 64 bits, before reading the x.
+			env: map[string]string{"NUM_A": "99999999999999999999x"},
+			err: strconv.ErrRange,
 		},
 		{
 			title:  "int8 negative, not a number, starting with too many digits",
@@ -885,6 +899,30 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			title:  "uint32 too big",
 			config: &struct{ A uint32 }{},
 			env:    map[string]string{"NUM_A": "4294967296"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int64 too big",
+			config: &struct{ A int64 }{},
+			env:    map[string]string{"NUM_A": "9223372036854775808"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int64 too small",
+			config: &struct{ A int64 }{},
+			env:    map[string]string{"NUM_A": "-9223372036854775809"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint64 too big",
+			config: &struct{ A uint64 }{},
+			env:    map[string]string{"NUM_A": "18446744073709551616"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float64 too big",
+			config: &struct{ A float64 }{},
+			env:    map[string]string{"NUM_A": "1e309"},
 			err:    strconv.ErrRange,
 		},
 		{
