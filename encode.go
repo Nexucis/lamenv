@@ -131,8 +131,8 @@ var (
 )
 
 // isZero reports whether v is zero for the option omitempty: by its method IsZero when it has one,
-// else by its kind. After a panicking IsZero, a struct is checked by its exported fields,
-// even when encode writes it as a whole.
+// else by its kind. After a panicking IsZero, a struct is checked by its exported fields, and an array
+// by its elements, even when encode writes it as a whole.
 func isZero(v reflect.Value) bool {
 	zero, ok, panicked := zeroByMethod(v)
 	if ok {
@@ -151,6 +151,17 @@ func isZero(v reflect.Value) bool {
 		return v.Len() == 0
 	case reflect.Map:
 		return v.Len() == 0
+	case reflect.Array:
+		if !panicked && writtenWhole(v.Type()) {
+			// MarshalEnv or MarshalText writes the elements, with their unexported fields.
+			return v.IsZero()
+		}
+		for i := 0; i < v.Len(); i++ {
+			if !isZero(v.Index(i)) {
+				return false
+			}
+		}
+		return true
 	case reflect.Int,
 		reflect.Int8,
 		reflect.Int16,

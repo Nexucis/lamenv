@@ -211,14 +211,16 @@ func Unmarshal(object interface{}, parts []string) error {
 //                            An IsZero promoted from an embedded field decides for
 //                            the whole struct, as with encoding/json's omitzero and
 //                            yaml.v3.
-//                            A struct written with MarshalEnv or MarshalText, like a
-//                            netip.Addr, is omitted if it's the zero value, its
-//                            unexported fields included. Another struct is omitted
-//                            if all its exported fields are zero.
+//                            A struct or an array written with MarshalEnv or
+//                            MarshalText, like a netip.Addr, is omitted if it's the
+//                            zero value, its unexported fields included. Another
+//                            struct is omitted if all its exported fields are zero,
+//                            and another array if all its elements are zero.
 //                            If IsZero panics, like when it's promoted through an
 //                            embedded nil pointer, the field is checked as if it had
-//                            no IsZero, except that a struct written with MarshalEnv
-//                            or MarshalText is then checked like another struct.
+//                            no IsZero, except that a struct or an array written with
+//                            MarshalEnv or MarshalText is then checked like another
+//                            struct or array.
 //
 //     inline or squash       Inline the field, which must be a struct,
 //                            causing all of its fields or keys to be processed as if

@@ -5606,3 +5606,85 @@ func TestMarshalOmitemptyWithIsZero(t *testing.T) {
 		})
 	}
 }
+
+// hiddenPoint has only unexported fields.
+type hiddenPoint struct {
+	x, y int
+}
+
+// pointPair is written by its method MarshalText, like 1,2 3,4, while its elements have no exported field.
+type pointPair [2]hiddenPoint
+
+func (p pointPair) MarshalText() ([]byte, error) {
+	return []byte(fmt.Sprintf("%d,%d %d,%d", p[0].x, p[0].y, p[1].x, p[1].y)), nil
+}
+
+// panickyPair is a pointPair whose method IsZero panics, written by its method MarshalText with a pointer receiver.
+type panickyPair [2]hiddenPoint
+
+func (panickyPair) IsZero() bool {
+	panic("IsZero of panickyPair")
+}
+
+func (p *panickyPair) MarshalText() ([]byte, error) {
+	return pointPair(*p).MarshalText()
+}
+
+func TestMarshalOmitemptyArray(t *testing.T) {
+	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	first := netip.MustParseAddr("10.0.0.1")
+	second := netip.MustParseAddr("10.0.0.2")
+	type arrayHolder struct {
+		A [2]int `json:"a"`
+	}
+	type interfaceArrayHolder struct {
+		I [1]interface{} `json:"i"`
+		N int            `json:"n"`
+	}
+	for _, tc := range []struct {
+		name     string
+		input    interface{}
+		expected map[string]string
+	}{
+		{name: "zero array", input: omitField[[2]int]{}, expected: map[string]string{}},
+		{
+			name:     "array with a non zero element",
+			input:    omitField[[2]int]{F: [2]int{0, 3}},
+			expected: map[string]string{"OMITARR_F_0": "0", "OMITARR_F_1": "3"},
+		},
+		{name: "struct holding a zero array", input: omitField[arrayHolder]{}, expected: map[string]string{}},
+		{
+			name:     "array of times set",
+			input:    omitField[[1]time.Time]{F: [1]time.Time{at}},
+			expected: map[string]string{"OMITARR_F_0": "2024-01-02T03:04:05Z"},
+		},
+		{name: "array of zero times", input: omitField[[1]time.Time]{}, expected: map[string]string{}},
+		{
+			name:     "struct holding an array of an interface holding a nil pointer",
+			input:    omitField[interfaceArrayHolder]{F: interfaceArrayHolder{I: [1]interface{}{(*int)(nil)}}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "array of netip.Addr set",
+			input:    omitField[[2]netip.Addr]{F: [2]netip.Addr{first, second}},
+			expected: map[string]string{"OMITARR_F_0": "10.0.0.1", "OMITARR_F_1": "10.0.0.2"},
+		},
+		{name: "array of zero netip.Addr", input: omitField[[2]netip.Addr]{}, expected: map[string]string{}},
+		{
+			name:     "array written by MarshalText set, its elements with unexported fields",
+			input:    omitField[pointPair]{F: pointPair{{x: 1, y: 2}, {x: 3, y: 4}}},
+			expected: map[string]string{"OMITARR_F": "1,2 3,4"},
+		},
+		{name: "zero array written by MarshalText", input: omitField[pointPair]{}, expected: map[string]string{}},
+		{
+			// After the panic, the elements are checked one by one, and they have no exported field.
+			name:     "array written by MarshalText whose IsZero panics, its elements with unexported fields",
+			input:    omitField[panickyPair]{F: panickyPair{{x: 1, y: 2}, {x: 3, y: 4}}},
+			expected: map[string]string{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, marshaledEnv(t, tc.input, "OMITARR"))
+		})
+	}
+}
