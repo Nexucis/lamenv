@@ -227,6 +227,36 @@ func (n *nodeLabel) UnmarshalEnv(parts []string) error {
 	return nil
 }
 
+// textNode implements encoding.TextUnmarshaler and points to itself.
+// Through textNodePointer, a named pointer type without method, it is decoded field by field.
+type textNode struct {
+	Value string    `json:"value"`
+	Next  *textNode `json:"next"`
+}
+
+func (n *textNode) UnmarshalText(text []byte) error {
+	n.Value = "text:" + string(text)
+	return nil
+}
+
+// textNodePointer is a pointer to textNode, but it has no method itself.
+type textNodePointer *textNode
+
+// labelNode implements Unmarshaler and points to itself.
+// Through labelNodePointer, a named pointer type without method, it is decoded field by field.
+type labelNode struct {
+	Value string     `json:"value"`
+	Next  *labelNode `json:"next"`
+}
+
+func (n *labelNode) UnmarshalEnv(parts []string) error {
+	n.Value = "env:" + os.Getenv(buildEnvVariable(parts))
+	return nil
+}
+
+// labelNodePointer is a pointer to labelNode, but it has no method itself.
+type labelNodePointer *labelNode
+
 func TestUnmarshalRecursiveType(t *testing.T) {
 	type node struct {
 		Value string `json:"value"`
@@ -347,6 +377,13 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		Name   namedPointer   `json:"name,inline"`
 		Parent *pointedPerson `json:"parent"`
 	}
+	// textHolder and labelHolder hold a type implementing an interface through a named pointer type.
+	type textHolder struct {
+		Node textNodePointer `json:"node"`
+	}
+	type labelHolder struct {
+		Node labelNodePointer `json:"node"`
+	}
 	// InlineParent is inlined into itself.
 	type InlineParent struct {
 		*InlineParent `json:",inline"`
@@ -431,6 +468,26 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				"REC_PARENT": "bob",
 			},
 			result: &pointedPerson{Name: &nodeName{}},
+		},
+		{
+			title:  "pointer to the same type implementing encoding.TextUnmarshaler, decoded through a named pointer type",
+			config: &textHolder{},
+			env: map[string]string{
+				"REC_NODE_VALUE": "a",
+				"REC_NODE_NEXT":  "b",
+			},
+			// the field Next is decoded with the method UnmarshalText, which can't recurse.
+			result: &textHolder{Node: &textNode{Value: "a", Next: &textNode{Value: "text:b"}}},
+		},
+		{
+			title:  "pointer to the same type implementing Unmarshaler, decoded through a named pointer type",
+			config: &labelHolder{},
+			env: map[string]string{
+				"REC_NODE_VALUE": "a",
+				"REC_NODE_NEXT":  "b",
+			},
+			// the field Next is decoded with the method UnmarshalEnv, which can't recurse.
+			result: &labelHolder{Node: &labelNode{Value: "a", Next: &labelNode{Value: "env:b"}}},
 		},
 		{
 			title:  "variable named after a pointer to a type inlined into a type being decoded with the same prefix",
@@ -906,6 +963,43 @@ func TestUnmarshalRecursiveTypeAfterError(t *testing.T) {
 	assert.Equal(t, &concatNode{A: &concatNode{X: 2}}, c)
 }
 
+// panickingText implements encoding.TextUnmarshaler, and panics when its text is "boom".
+type panickingText struct {
+	Value string
+}
+
+func (p *panickingText) UnmarshalText(text []byte) error {
+	if string(text) == "boom" {
+		panic("boom")
+	}
+	p.Value = string(text)
+	return nil
+}
+
+type panickingList struct {
+	Value panickingText  `json:"value"`
+	Next  *panickingList `json:"next"`
+}
+
+func TestUnmarshalRecursiveTypeAfterPanic(t *testing.T) {
+	t.Setenv("PNC_VALUE", "a")
+	t.Setenv("PNC_NEXT_VALUE", "boom")
+	t.Setenv("REC_VALUE", "a")
+	t.Setenv("REC_NEXT_VALUE", "b")
+	l := New()
+	assert.PanicsWithValue(t, "boom", func() {
+		_ = l.Unmarshal(&panickingList{}, []string{"PNC"})
+	})
+	// the state of the decoding is restored after a panic, so that the same Lamenv can decode the type again.
+	list := &panickingList{}
+	assert.NoError(t, l.Unmarshal(list, []string{"REC"}))
+	expected := &panickingList{
+		Value: panickingText{Value: "a"},
+		Next:  &panickingList{Value: panickingText{Value: "b"}},
+	}
+	assert.Equal(t, expected, list)
+}
+
 // referenceLamenv is the Lamenv that endpointRef and endpointText use, like a Lamenv kept in a package variable.
 var referenceLamenv *Lamenv
 
@@ -978,6 +1072,79 @@ func TestUnmarshalTypeBeingDecodedFromAnUnmarshaler(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sharedSection implements Unmarshaler by decoding the section NEST_SHARED with referenceLamenv, wherever it is.
+type sharedSection struct {
+	URL string
+}
+
+func (s *sharedSection) UnmarshalEnv(_ []string) error {
+	var section struct {
+		URL string `json:"url"`
+	}
+	err := referenceLamenv.Unmarshal(&section, []string{"NEST", "SHARED"})
+	s.URL = section.URL
+	return err
+}
+
+// ownSection implements Unmarshaler by decoding its own section with referenceLamenv.
+type ownSection struct {
+	URL string
+}
+
+func (s *ownSection) UnmarshalEnv(parts []string) error {
+	var section struct {
+		URL string `json:"url"`
+	}
+	err := referenceLamenv.Unmarshal(&section, parts)
+	s.URL = section.URL
+	return err
+}
+
+type sharingParentBase struct {
+	Parent *sharingParent `json:"parent,omitempty"`
+}
+
+// sharingParent has two fields leading to the prefix of its parent, one of them through an inline field.
+type sharingParent struct {
+	Base   sharingParentBase `json:",inline"`
+	Parent *sharingParent    `json:"parent,omitempty"`
+	Name   string            `json:"name"`
+	Shared sharedSection     `json:"shared"`
+}
+
+func TestUnmarshalRecursiveTypeWithVariablesReadByANestedCall(t *testing.T) {
+	// The variables read by a call of Unmarshal made by an Unmarshaler with the same Lamenv
+	// don't count as read through the field being decoded, like the variables an Unmarshaler reads with os.Getenv.
+	// So they don't make the fields leading to the same prefix fail.
+	type concatSection struct {
+		A   *concatSection `json:"a"`
+		AA  *concatSection `json:"a_a"`
+		Own ownSection     `json:"own"`
+	}
+	t.Run("a section shared by every value", func(t *testing.T) {
+		// NEST_PARENT_NAEM starts with the prefix of the fields Base.Parent and Parent, but no field reads it.
+		t.Setenv("NEST_PARENT_NAEM", "x")
+		t.Setenv("NEST_SHARED_URL", "u")
+		referenceLamenv = New()
+		p := &sharingParent{}
+		if assert.NoError(t, referenceLamenv.Unmarshal(p, []string{"NEST"})) {
+			assert.Equal(t, &sharingParent{
+				Base:   sharingParentBase{Parent: &sharingParent{Shared: sharedSection{URL: "u"}}},
+				Shared: sharedSection{URL: "u"},
+			}, p)
+		}
+	})
+	t.Run("the section of the value", func(t *testing.T) {
+		// NEST_A_A_OWN_URL is read through the field A.A, so the field AA isn't decoded.
+		t.Setenv("NEST_A_A_OWN_URL", "u")
+		referenceLamenv = New()
+		c := &concatSection{}
+		if assert.NoError(t, referenceLamenv.Unmarshal(c, []string{"NEST"})) {
+			assert.Equal(t, &concatSection{A: &concatSection{A: &concatSection{Own: ownSection{URL: "u"}}}}, c)
+		}
+	})
 }
 
 func TestUnmarshal(t *testing.T) {

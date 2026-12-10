@@ -209,10 +209,20 @@ func (l *Lamenv) decodeSlice(v reflect.Value, parts []string) error {
 func (l *Lamenv) asNewObject(f func() error) error {
 	decoding, fields := l.decoding, l.fields
 	l.decoding, l.fields = nil, nil
+	unread := l.unread()
 	defer func() {
 		l.decoding, l.fields = decoding, fields
+		// the variables read by a call of Unmarshal made by f don't count as read by the call in progress.
+		l.nestedReads += unread - l.unread()
 	}()
 	return f()
+}
+
+// unread returns the number of environment variables not read yet by the call in progress:
+// the variables read by a call of Unmarshal made by a type implementing Unmarshaler or encoding.TextUnmarshaler
+// count as not read, like the variables such a type reads with os.Getenv.
+func (l *Lamenv) unread() int {
+	return len(l.env) + l.nestedReads
 }
 
 // textUnmarshaler returns the value of ptr as an encoding.TextUnmarshaler whose method UnmarshalText
@@ -274,12 +284,22 @@ func (l *Lamenv) fieldPath(d *structDecoding) string {
 // The parts are only decoded through the first one, otherwise the number of decodings could grow exponentially.
 // It returns an error if an environment variable was read through the first one, since it can be read through the others.
 func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
+	// like the method decode, the pointer itself is tested for the interfaces, and only one pointer is followed.
+	ptr := t
 	if t.Kind() == reflect.Pointer {
-		// like the method decode, only one pointer is followed.
 		t = t.Elem()
+	} else {
+		ptr = reflect.PointerTo(t)
 	}
 	d, ok := l.decoding[t]
 	if !ok {
+		return false, nil
+	}
+	if ptr.Implements(reflect.TypeOf((*Unmarshaler)(nil)).Elem()) ||
+		ptr.Implements(reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()) {
+		// the method decode calls the method of the interface, without decoding the fields, so it can't recurse.
+		// The struct type is being decoded field by field because it was reached through a named pointer type,
+		// which has no method.
 		return false, nil
 	}
 	if len(parts) <= d.depth {
@@ -381,7 +401,7 @@ func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 	}
 	previousDepth := d.depth
 	d.depth = len(parts)
-	unread := len(l.env)
+	unread := l.unread()
 	fields := l.fieldPath(d)
 	l.fields = append(l.fields, "")
 	return func() {
@@ -395,7 +415,7 @@ func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 		if d.decoded == nil {
 			d.decoded = make(map[string]decodedPrefix)
 		}
-		d.decoded[prefix] = decodedPrefix{fields: fields, hasRead: len(l.env) < unread}
+		d.decoded[prefix] = decodedPrefix{fields: fields, hasRead: l.unread() < unread}
 	}
 }
 

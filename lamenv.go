@@ -61,23 +61,27 @@ type Marshaler interface {
 // For a self-referencing type (like a linked list or a tree), a nested value of the same type
 // is only decoded when an environment variable can be read into it: a variable starting with its prefix
 // followed by an underscore, or the variable named after its prefix when an inline (or squash) field reads it,
-// like a field implementing encoding.TextUnmarshaler. A value that isn't decoded is left nil when it's a pointer,
-// ends the slice like a missing index when it's an element of a slice, and is added with the zero value of its type
-// when it's the value of a map key. As the variable of another field can start with the prefix of the value,
-// like APP_NEXT_HOP for the field next, such a value can be decoded with nothing in it.
+// like a field implementing encoding.TextUnmarshaler. A value that isn't decoded is left as it is when it's a pointer
+// (a nil pointer stays nil), ends the slice like a missing index when it's an element of a slice, and is added
+// with the zero value of its type when it's the value of a map key.
+// As the variable of another field can start with the prefix of the value, like APP_NEXT_HOP for the field next,
+// such a value can be decoded with nothing in it.
 // When several fields of such a type lead to the same prefix, like the fields "a.a" and "a_a" leading to A_A,
 // the prefix is only decoded through the first one.
 // If an environment variable is read through the first field, Unmarshal returns an error naming the Go fields,
 // like 'A.A' and 'AA', since the variable can be read through the other fields too. This check has limits:
-// no error is returned when the variable was already read through another field,
-// when it is read by a type implementing Unmarshaler or by a struct inlining the type,
-// or when a map comes after the field reading it, since a map only looks at the variables not read yet.
+// no error is returned when the variable was already read through another field, when a type implementing Unmarshaler
+// reads it, when a call of Unmarshal with the same Lamenv, made by a type implementing Unmarshaler or
+// encoding.TextUnmarshaler, reads it, when a struct inlining the type reads it, or when a map comes after the field
+// reading it, since a map only looks at the variables not read yet.
 // These prefixes are only compared within one value of the type, including the values of the type nested in it:
 // if the fields "a" and "a_a" of another struct both hold a value of the type,
 // A_A is decoded through "a.a" and through "a_a", without error.
-// A type implementing Unmarshaler or encoding.TextUnmarshaler that calls Unmarshal with the same Lamenv
-// decodes a new object, as a first call does: if it decodes its own type again, it has to stop by itself,
-// like with encoding/json.
+// This function decodes with a new Lamenv, created for each call. A type implementing Unmarshaler or
+// encoding.TextUnmarshaler can call the method Unmarshal of the Lamenv decoding it, if it can reach it,
+// like a Lamenv returned by New and kept in a package variable. The struct types being decoded by the call
+// in progress don't stop that call: if it decodes its own type again, it has to stop by itself,
+// like with encoding/json. That call goes on with the environment variables not read yet.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1
@@ -143,6 +147,9 @@ type Lamenv struct {
 	// fields contains the names of the Go fields being decoded, one for each struct being decoded,
 	// from the object passed to Unmarshal.
 	fields []string
+	// nestedReads is the number of environment variables read by the calls of Unmarshal made by a type
+	// implementing Unmarshaler or encoding.TextUnmarshaler. Only its changes during a call matter.
+	nestedReads int
 }
 
 // New is the method to use to initialize the struct Lamenv.
