@@ -26,7 +26,9 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 	}
 
 	if p, ok := ptr.Interface().(Marshaler); ok {
-		return p.MarshalEnv(parts)
+		// The method gets a copy, because it may keep the parts or change them, while the library appends to the
+		// same slice for the next fields. parts[:0:0] keeps a nil slice nil and an empty one empty.
+		return p.MarshalEnv(append(parts[:0:0], parts...))
 	}
 
 	if p, ok := ptr.Interface().(encoding.TextMarshaler); ok {

@@ -40,7 +40,9 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	}
 
 	if p, ok := ptr.Interface().(Unmarshaler); ok {
-		if err := l.asNewObject(func() error { return p.UnmarshalEnv(parts) }); err != nil {
+		// The method gets a copy, because it may keep the parts or change them, while the library appends to the
+		// same slice for the next fields. parts[:0:0] keeps a nil slice nil and an empty one empty.
+		if err := l.asNewObject(func() error { return p.UnmarshalEnv(append(parts[:0:0], parts...)) }); err != nil {
 			return err
 		}
 		// in case the method UnmarshalEnv() is setting some parameter in the struct, we have to save these changes
