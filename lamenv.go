@@ -28,7 +28,8 @@ var defaultTagSupported = []string{
 // UnmarshalEnv is only called when an environment variable is named after the parts,
 // or starts with them followed by an underscore. A variable only adding letters to their name,
 // like APP_PASSWORDFILE for the parts APP and PASSWORD, isn't enough.
-// In the other cases, like a field without the omitempty option, it's always called.
+// In the other cases, like a field without the omitempty option, it's called whenever the decoding reaches the value.
+// For example, when no variable is found for a struct with the omitempty option, its fields aren't decoded.
 type Unmarshaler interface {
 	UnmarshalEnv(parts []string) error
 }
