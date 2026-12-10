@@ -183,15 +183,12 @@ func TestUnmarshalWithOverriding(t *testing.T) {
 	for _, test := range testSuite {
 		t.Run(test.title, func(t *testing.T) {
 			for k, v := range test.env {
-				_ = os.Setenv(k, v)
+				t.Setenv(k, v)
 			}
 			c := &finalStruct{}
 			assert.NoError(t, json.Unmarshal([]byte(test.jason), c))
 			assert.NoError(t, Unmarshal(c, []string{}))
 			assert.Equal(t, test.result, *c)
-			for k := range test.env {
-				_ = os.Unsetenv(k)
-			}
 		})
 	}
 
@@ -5346,6 +5343,29 @@ func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
 		_, exist := os.LookupEnv(name)
 		assert.False(t, exist, name)
 	}
+}
+
+type shrinkHolder struct {
+	Items []shrinkItem
+}
+
+// shrinkItem's MarshalEnv empties the slice it belongs to while Marshal encodes it.
+type shrinkItem struct {
+	holder *shrinkHolder
+}
+
+func (s shrinkItem) MarshalEnv(_ []string) error {
+	s.holder.Items = s.holder.Items[:0]
+	return nil
+}
+
+func TestMarshalSliceShrunkByMarshaler(t *testing.T) {
+	h := &shrinkHolder{}
+	h.Items = []shrinkItem{{holder: h}, {holder: h}}
+	require.NotPanics(t, func() {
+		require.NoError(t, Marshal(h, []string{"SHRINK"}))
+	})
+	assert.Empty(t, h.Items)
 }
 
 // marshaledEnv marshals object with the given prefix, and returns the environment variables it sets.

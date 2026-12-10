@@ -6,6 +6,7 @@ linters:
     - gocritic
     - gosec
     - misspell
+    - modernize
     - nolintlint
     - perfsprint
     - revive
@@ -13,6 +14,14 @@ linters:
     - unconvert
     - unparam
     - usestdlibvars
+  settings:
+    modernize:
+      disable:
+        # omitzero assumes encoding/json, where omitempty does nothing on a
+        # struct field. lamenv's omitempty omits a zero struct, so the tags
+        # on struct fields must stay. A plain "go fix ./..." strips them
+        # again: run "go fix -omitzero=false ./..." instead.
+        - omitzero
 formatters:
   enable:
     - gofmt
