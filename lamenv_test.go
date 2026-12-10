@@ -1993,6 +1993,14 @@ func TestUnmarshalMapFillsTheKeysAlreadyThere(t *testing.T) {
 			result: &map[string]withAddress{"k": {A: address{Host: "h", Port: "1"}, B: "keep"}},
 		},
 		{
+			title:  "index without the index 0",
+			config: &map[string][]string{"k": {"a", "b"}},
+			// The decoder stops at the missing index 0, so it doesn't read the index 1.
+			// Whether the parser finds the key "k" through it or not, the value of the key is left as it is.
+			env:    map[string]string{"FILL_K_1": "x"},
+			result: &map[string][]string{"k": {"a", "b"}},
+		},
+		{
 			title:  "new key",
 			config: &map[string]entry{"k": {B: "keep"}},
 			env:    map[string]string{"FILL_J_B": "new"},
