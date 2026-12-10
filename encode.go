@@ -124,9 +124,9 @@ type isZeroer interface {
 }
 
 var (
-	isZeroerType      = reflect.TypeOf((*isZeroer)(nil)).Elem()
-	marshalerType     = reflect.TypeOf((*Marshaler)(nil)).Elem()
-	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+	isZeroerType      = reflect.TypeFor[isZeroer]()
+	marshalerType     = reflect.TypeFor[Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
 // isZero reports whether v is zero for the option omitempty: by its method IsZero when it has one,

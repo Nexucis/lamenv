@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -119,12 +120,12 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 		b.built[t] = append(b.built[t], builtStruct{r: r, inlined: inlined})
 		// the full slice expression makes append copy the slice, which is shared with other rings.
 		inlined = append(inlined[:len(inlined):len(inlined)], t)
-		for i := 0; i < t.NumField(); i++ {
-			if len(t.Field(i).PkgPath) > 0 {
+		for field := range t.Fields() {
+			if len(field.PkgPath) > 0 {
 				// the field is not exported, so no need to look at it as we won't be able to set it in a later stage
 				continue
 			}
-			field := t.Field(i)
+			field := field
 			tag := parseFieldTag(field, b.tag)
 			if tag.ignored {
 				continue
@@ -174,12 +175,7 @@ func containsItself(t reflect.Type) bool {
 
 // containsType returns true if the type t is in the list types.
 func containsType(types []reflect.Type, t reflect.Type) bool {
-	for _, c := range types {
-		if c == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(types, t)
 }
 
 // sameTypes returns true if both lists contain the same types, in any order.
