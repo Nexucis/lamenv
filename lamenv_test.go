@@ -1223,6 +1223,60 @@ func TestLamenv_UnmarshalFromUnmarshalerKeepsItsReads(t *testing.T) {
 	assert.Equal(t, map[string]int{"a_x": 1}, v.M)
 }
 
+// reentrantMapField implements Unmarshaler by decoding a map with the Lamenv decoding the struct holding it.
+type reentrantMapField struct {
+	M map[string]int
+}
+
+func (r *reentrantMapField) UnmarshalEnv(parts []string) error {
+	return reentrantLamenv.Unmarshal(&r.M, parts)
+}
+
+func TestLamenv_UnmarshalFromUnmarshalerSkipsTheReadsBeforeIt(t *testing.T) {
+	type value struct {
+		MA struct {
+			X int `json:"x"`
+		} `json:"m_a"`
+		R reentrantMapField `json:"m"`
+	}
+	t.Setenv("REENTRANT_M_A_X", "1")
+	t.Setenv("REENTRANT_M_B", "2")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	assert.Equal(t, 1, v.MA.X)
+	// The map decoded by the call made by reentrantMapField doesn't see REENTRANT_M_A_X, read by the field m_a before.
+	assert.Equal(t, map[string]int{"b": 2}, v.R.M)
+}
+
+// reentrantText implements encoding.TextUnmarshaler by decoding the map REENTRANT_N, whatever its text,
+// with the Lamenv decoding the struct holding it.
+type reentrantText struct {
+	M map[string]int
+}
+
+func (r *reentrantText) UnmarshalText([]byte) error {
+	return reentrantLamenv.Unmarshal(&r.M, []string{"REENTRANT", "N"})
+}
+
+func TestLamenv_UnmarshalFromTextUnmarshaler(t *testing.T) {
+	type value struct {
+		NA struct {
+			X int `json:"x"`
+		} `json:"n_a"`
+		T reentrantText `json:"t"`
+	}
+	t.Setenv("REENTRANT_N_A_X", "1")
+	t.Setenv("REENTRANT_N_B", "2")
+	t.Setenv("REENTRANT_T", "any")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	assert.Equal(t, 1, v.NA.X)
+	// Like a call made by a type implementing Unmarshaler, it goes on with the variables not read yet.
+	assert.Equal(t, map[string]int{"b": 2}, v.T.M)
+}
+
 // panicField implements Unmarshaler by panicking.
 type panicField struct{}
 
@@ -1233,7 +1287,7 @@ func (p *panicField) UnmarshalEnv([]string) error {
 func TestLamenv_UnmarshalAfterPanic(t *testing.T) {
 	t.Setenv("PANIC_M_K", "1")
 	l := New()
-	assert.Panics(t, func() {
+	assert.PanicsWithValue(t, "unmarshal panic", func() {
 		var v struct {
 			M map[string]int `json:"m"`
 			P panicField     `json:"p"`

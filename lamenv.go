@@ -109,9 +109,6 @@ func Marshal(object interface{}, parts []string) error {
 // since the method Unmarshal keeps the state of the call in progress in it.
 // The function Unmarshal of the package uses a new Lamenv for each call, so several goroutines can call it.
 type Lamenv struct {
-	// unmarshalling is the number of calls to the method Unmarshal in progress.
-	// It is more than one when a type implementing Unmarshaler calls the method Unmarshal of the same Lamenv.
-	unmarshalling int
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
@@ -120,7 +117,9 @@ type Lamenv struct {
 	// The value is not important, since once the variable would be used, then the key will be removed
 	// It will be useful when a map is involved in order to not parse every possible variable
 	// but only the one that are still not used.
-	// A call to the method Unmarshal builds it when it starts, from the environment variables set at that time.
+	// The outermost call of the method Unmarshal builds it when it starts, from the environment variables set
+	// at that time, and drops it when it ends. A call made during it, by a type implementing Unmarshaler
+	// or encoding.TextUnmarshaler, uses the same one.
 	env map[string]bool
 }
 
@@ -137,16 +136,17 @@ func New() *Lamenv {
 // Unmarshal reads the object to guess and find the appropriate environment variable to use for the decoding.
 // Once the environment variable matching the field looked is found, it will unmarshall the value and the set the field with it.
 // Each call starts with every environment variable set at that time as not read, whatever an earlier call read.
-// A call made during the decoding, by a type implementing Unmarshaler with the same Lamenv, goes on with
-// the call in progress: the variables read before it, or by it, are not read again by a map.
+// A call made during the decoding, by a type implementing Unmarshaler or encoding.TextUnmarshaler with the same
+// Lamenv, goes on with the call in progress: the variables read before it, or by it, are not read again by a map.
 func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
-	if l.unmarshalling == 0 {
-		// Each call starts with every environment variable as not read, whatever an earlier call read.
-		// A call made during the decoding, by a type implementing Unmarshaler, goes on with the variables not read yet.
+	if l.env == nil {
+		// The call isn't made during another call: it owns the list of the variables not read yet,
+		// which starts with every environment variable, whatever an earlier call read,
+		// and drops it when it ends, even on a panic.
+		// A call made during the decoding goes on with the variables not read yet.
 		l.env = environ()
+		defer func() { l.env = nil }()
 	}
-	l.unmarshalling++
-	defer func() { l.unmarshalling-- }()
 	return l.decode(reflect.ValueOf(object), parts)
 }
 
