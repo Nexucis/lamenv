@@ -60,6 +60,23 @@ func TestNew(t *testing.T) {
 			},
 		},
 		{
+			title: "tag with options and no name",
+			config: struct {
+				Port int `json:",omitempty"`
+			}{},
+			result: &ring{
+				kind:  root,
+				value: "",
+				children: []*ring{
+					{
+						kind:     leaf,
+						value:    "PORT",
+						children: nil,
+					},
+				},
+			},
+		},
+		{
 			title: "struct with a single level",
 			config: struct {
 				Title       string

@@ -124,22 +124,16 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 				continue
 			}
 			field := t.Field(i)
-			var fieldName string
-			tags, ok := lookupTag(field.Tag, b.tag)
+			tag := parseFieldTag(field, b.tag)
+			if tag.ignored {
+				continue
+			}
+			fieldName := tag.name
 			kind := node
-			if ok {
-				fieldName = tags[0]
-				tags = tags[1:]
-				if fieldName == "-" {
-					continue
-				}
-				if containStr(tags, squash) || containStr(tags, inline) {
-					// in this case it just means the next node won't provide any additional value
-					fieldName = ""
-					kind = nodeSquashed
-				}
-			} else {
-				fieldName = field.Name
+			if tag.inline {
+				// in this case it just means the next node won't provide any additional value
+				fieldName = ""
+				kind = nodeSquashed
 			}
 			node := &ring{
 				kind:  kind,

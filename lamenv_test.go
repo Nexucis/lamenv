@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -4850,6 +4851,194 @@ func TestMethodsGetNilOrEmptyParts(t *testing.T) {
 				assert.NotNil(t, marshaled[0])
 				assert.Empty(t, marshaled[0])
 			}
+		})
+	}
+}
+
+func TestFieldTagIgnored(t *testing.T) {
+	t.Run("unmarshal", func(t *testing.T) {
+		t.Setenv("IGN_SECRET", "from-env")
+		t.Setenv("IGN_NAME", "web")
+		object := struct {
+			Name   string
+			Secret string `json:"-"`
+		}{Secret: "kept"}
+		require.NoError(t, Unmarshal(&object, []string{"IGN"}))
+		assert.Equal(t, "web", object.Name)
+		assert.Equal(t, "kept", object.Secret)
+	})
+	t.Run("marshal", func(t *testing.T) {
+		require.NoError(t, os.Unsetenv("IGM_SECRET"))
+		t.Setenv("IGM_NAME", "")
+		object := &struct {
+			Name     string
+			Password string `json:"-"`
+			Secret   string `yaml:"-,omitempty"`
+		}{Name: "web", Password: "s3cret", Secret: "s3cret"}
+		require.NoError(t, Marshal(object, []string{"IGM"}))
+		assert.Equal(t, "web", os.Getenv("IGM_NAME"))
+		for _, name := range []string{"IGM_PASSWORD", "IGM_SECRET"} {
+			_, ok := os.LookupEnv(name)
+			assert.False(t, ok, name)
+		}
+	})
+}
+
+func TestFieldTagWithoutNameRoundTrip(t *testing.T) {
+	type service struct {
+		Port  int      `json:",omitempty"`
+		Hosts []string `yaml:","`
+	}
+	type config struct {
+		Services map[string]service `json:"services"`
+	}
+	t.Setenv("ROUND_SERVICES_WEB_PORT", "")
+	t.Setenv("ROUND_SERVICES_WEB_HOSTS_0", "")
+	t.Setenv("ROUND_SERVICES_WEB_HOSTS_1", "")
+	t.Setenv("ROUND_SERVICES_DB_PORT", "")
+	t.Setenv("ROUND_SERVICES_DB_HOSTS_0", "")
+	t.Setenv("ROUND_SERVICES_DB_HOSTS_1", "")
+	require.NoError(t, os.Unsetenv("ROUND_SERVICES_DB_HOSTS_1"))
+	expected := config{Services: map[string]service{
+		"web": {Port: 80, Hosts: []string{"a", "b"}},
+		"db":  {Port: 5432, Hosts: []string{"c"}},
+	}}
+	require.NoError(t, Marshal(&expected, []string{"ROUND"}))
+	assert.Equal(t, "80", os.Getenv("ROUND_SERVICES_WEB_PORT"))
+	var actual config
+	require.NoError(t, Unmarshal(&actual, []string{"ROUND"}))
+	assert.Equal(t, expected, actual)
+}
+
+func TestUnmarshalStructFieldTagWithoutName(t *testing.T) {
+	t.Setenv("TAGSTRUCT_PORT_A", "8")
+	type inner struct {
+		A int `json:"a"`
+	}
+	var object struct {
+		Port inner `json:",omitempty"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"TAGSTRUCT"}))
+	assert.Equal(t, inner{A: 8}, object.Port)
+}
+
+func TestLamenv_TagSupportOrder(t *testing.T) {
+	type object struct {
+		F string `json:"from_json" env:"from_env"`
+	}
+	t.Setenv("TAGSUP_FROM_JSON", "from-json")
+	t.Setenv("TAGSUP_FROM_ENV", "from-env")
+	t.Run("added tags are read last", func(t *testing.T) {
+		var actual object
+		require.NoError(t, New().AddTagSupport("env").Unmarshal(&actual, []string{"TAGSUP"}))
+		assert.Equal(t, "from-json", actual.F)
+	})
+	t.Run("overriding replaces the list", func(t *testing.T) {
+		var actual object
+		require.NoError(t, New().OverrideTagSupport("env").Unmarshal(&actual, []string{"TAGSUP"}))
+		assert.Equal(t, "from-env", actual.F)
+	})
+	t.Run("overriding in a map", func(t *testing.T) {
+		t.Setenv("TAGSUPMAP_WEB_PORT", "p")
+		var actual map[string]struct {
+			Port string `env:",omitempty"`
+		}
+		require.NoError(t, New().OverrideTagSupport("env").Unmarshal(&actual, []string{"TAGSUPMAP"}))
+		assert.Equal(t, "p", actual["web"].Port)
+	})
+}
+
+func TestUnmarshalFieldTagWithoutName(t *testing.T) {
+	t.Setenv("TAGNAME_PORT", "9090")
+	t.Setenv("TAGNAME_", "1")
+	t.Setenv("TAGNAME_HOSTS_0", "a")
+	t.Setenv("TAGNAME_A", "x")
+	t.Setenv("TAGNAME_INNER_A", "y")
+	type inner struct {
+		A string `json:"a"`
+	}
+	var object struct {
+		Port  int      `json:",omitempty"`
+		Hosts []string `yaml:","`
+		Inner inner    `json:",inline"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"TAGNAME"}))
+	assert.Equal(t, 9090, object.Port)
+	assert.Equal(t, []string{"a"}, object.Hosts)
+	assert.Equal(t, inner{A: "x"}, object.Inner)
+}
+
+func TestMarshalFieldTagWithoutName(t *testing.T) {
+	t.Run("with parts", func(t *testing.T) {
+		t.Setenv("TAGNAME_PORT", "")
+		t.Setenv("TAGNAME_", "")
+		require.NoError(t, os.Unsetenv("TAGNAME_"))
+		object := &struct {
+			Port int `json:",omitempty"`
+		}{Port: 8080}
+		require.NoError(t, Marshal(object, []string{"TAGNAME"}))
+		assert.Equal(t, "8080", os.Getenv("TAGNAME_PORT"))
+		_, ok := os.LookupEnv("TAGNAME_")
+		assert.False(t, ok)
+	})
+	t.Run("without parts", func(t *testing.T) {
+		t.Setenv("LAMENVTAGPORT", "")
+		object := &struct {
+			LamenvTagPort int `json:",omitempty"`
+		}{8080}
+		require.NoError(t, Marshal(object, nil))
+		assert.Equal(t, "8080", os.Getenv("LAMENVTAGPORT"))
+	})
+}
+
+func TestUnmarshalMapFieldTagWithoutName(t *testing.T) {
+	t.Setenv("TAGMAP_SERVICES_WEB_HOSTS_0", "a.example.com")
+	type service struct {
+		Hosts []string `json:",omitempty"`
+	}
+	var object struct {
+		Services map[string]service `json:"services"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"TAGMAP"}))
+	assert.Equal(t, map[string]service{"web": {Hosts: []string{"a.example.com"}}}, object.Services)
+}
+
+func TestUnmarshalTagOrder(t *testing.T) {
+	t.Setenv("ORDER_FROM_JSON", "json")
+	t.Setenv("ORDER_FROM_YAML", "yaml")
+	t.Setenv("ORDER_FROM_MAPSTRUCTURE", "mapstructure")
+	t.Setenv("ORDER_G_JSON", "json")
+	t.Setenv("ORDER_G_MAPSTRUCTURE", "mapstructure")
+	var object struct {
+		F string `json:"from_json" yaml:"from_yaml" mapstructure:"from_mapstructure"`
+		G string `json:"g_json" mapstructure:"g_mapstructure"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"ORDER"}))
+	assert.Equal(t, "yaml", object.F)
+	assert.Equal(t, "json", object.G)
+}
+
+func TestParseFieldTag(t *testing.T) {
+	testSuites := []struct {
+		title  string
+		tag    reflect.StructTag
+		result fieldTag
+	}{
+		{title: "no tag", tag: ``, result: fieldTag{name: "Port"}},
+		{title: "empty tag", tag: `json:""`, result: fieldTag{name: "Port"}},
+		{title: "comma only", tag: `yaml:","`, result: fieldTag{name: "Port"}},
+		{title: "ignored", tag: `json:"-"`, result: fieldTag{name: "Port", ignored: true}},
+		{title: "ignored with a comma", tag: `json:"-,"`, result: fieldTag{name: "Port", ignored: true}},
+		{title: "option name used as the key", tag: `json:"squash"`, result: fieldTag{name: "squash"}},
+		{title: "squash", tag: `json:",squash"`, result: fieldTag{name: "Port", inline: true}},
+		{title: "inline and omitempty", tag: `json:",inline,omitempty"`, result: fieldTag{name: "Port", inline: true, omitempty: true}},
+		{title: "first tag found wins", tag: `yaml:"a" json:"b"`, result: fieldTag{name: "a"}},
+		{title: "first tag found wins even without a key", tag: `yaml:",omitempty" json:"b"`, result: fieldTag{name: "Port", omitempty: true}},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			field := reflect.StructField{Name: "Port", Tag: test.tag}
+			assert.Equal(t, test.result, parseFieldTag(field, defaultTagSupported))
 		})
 	}
 }
