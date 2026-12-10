@@ -2,6 +2,7 @@ package lamenv
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -2093,6 +2094,946 @@ func TestMarshal(t *testing.T) {
 				_ = os.Unsetenv(k)
 			}
 		})
+	}
+}
+
+// address is a struct implementing encoding.TextUnmarshaler, decoded from a variable like "localhost:80".
+// Only the variable named after it is read, but the parser guessing the keys of a map sees its fields.
+type address struct {
+	Host string `json:"host"`
+	Port string `json:"port"`
+}
+
+func (a *address) UnmarshalText(text []byte) error {
+	a.Host, a.Port, _ = strings.Cut(string(text), ":")
+	return nil
+}
+
+// secretString implements Unmarshaler: it reads the variable named after it,
+// without the map decoding it knowing that this variable is read.
+type secretString string
+
+func (s *secretString) UnmarshalEnv(parts []string) error {
+	*s = secretString(os.Getenv(buildEnvVariable(parts)))
+	return nil
+}
+
+func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+		Y int `json:"y"`
+	}
+	// DET_A_B_X alone is ambiguous for the type value: it can be the field X of the key "a_b" or the field B.X of the key "a".
+	type value struct {
+		A int   `json:"a"`
+		X int   `json:"x"`
+		B inner `json:"b"`
+		Z int   `json:"z"`
+	}
+	type element struct {
+		X int     `json:"x"`
+		Z int     `json:"z"`
+		B []inner `json:"b"`
+	}
+	type server struct {
+		Address address `json:"address"`
+		Host    string  `json:"host"`
+		X       int     `json:"x"`
+	}
+	type withAddress struct {
+		A int     `json:"a"`
+		Z address `json:"z"`
+	}
+	type xOnly struct {
+		X int `json:"x"`
+	}
+	type withSlice struct {
+		L []xOnly `json:"l"`
+		Y int     `json:"y"`
+		X int     `json:"x"`
+	}
+	// DET_K_L_1_X can be the field X of the key "k_l_1", or the field X of the element L[1] of the key "k".
+	// It doesn't fit the field L1, which only has the field Z.
+	type withSliceAndField struct {
+		X  int     `json:"x"`
+		L  []inner `json:"l"`
+		L1 struct {
+			Z int `json:"z"`
+		} `json:"l_1"`
+	}
+	type withNestedMap struct {
+		B struct {
+			M struct {
+				K int `json:"k"`
+			} `json:"m"`
+		} `json:"b"`
+		M map[string]int `json:"m"`
+		Z int            `json:"z"`
+	}
+	// DET_A_B_C_K can be the key "k" of the map BC of the key "a", or the field C.K of the key "a_b".
+	type withMapBC struct {
+		BC map[string]int `json:"b_c"`
+		C  struct {
+			K int `json:"k"`
+		} `json:"c"`
+		X int `json:"x"`
+		Z int `json:"z"`
+	}
+	type withMap struct {
+		M map[string]value `json:"m"`
+	}
+	type withAddresses struct {
+		X address `json:"x"`
+		B address `json:"b_x"`
+		Z int     `json:"z"`
+		A int     `json:"a"`
+	}
+	type withSecret struct {
+		Labels map[string]string `json:"labels"`
+		Secret secretString      `json:"secret"`
+	}
+	type withInlined struct {
+		S xOnly `json:",inline"`
+		X int   `json:"x"`
+		Y int   `json:"y"`
+	}
+	type iOnly struct {
+		I int `json:"i"`
+	}
+	type withInterface struct {
+		I interface{} `json:"i"`
+		B iOnly       `json:"b"`
+	}
+	// DET_A_B_S alone is ambiguous for this type: it can be the field b_s of the key "a", or the field s of the key "a_b".
+	type withSecretAndField struct {
+		S  secretString `json:"s"`
+		BS int          `json:"b_s"`
+		X  int          `json:"x"`
+	}
+	type withArray struct {
+		I [2]int `json:"i"`
+		B iOnly  `json:"b"`
+	}
+	type fOnly struct {
+		F int `json:"f"`
+	}
+	// The parser models the field F as a leaf, so DET_A_N_F can be the field F of the key "a_n", or N.F of the key "a".
+	type withPtrPtr struct {
+		N fOnly `json:"n"`
+		F **int `json:"f"`
+		X int   `json:"x"`
+	}
+	type withFunc struct {
+		N fOnly  `json:"n"`
+		F func() `json:"f"`
+		X int    `json:"x"`
+	}
+	type withChan struct {
+		N fOnly    `json:"n"`
+		F chan int `json:"f"`
+		X int      `json:"x"`
+	}
+	type withComplex64 struct {
+		N fOnly     `json:"n"`
+		F complex64 `json:"f"`
+		X int       `json:"x"`
+	}
+	type withComplex128 struct {
+		N fOnly      `json:"n"`
+		F complex128 `json:"f"`
+		X int        `json:"x"`
+	}
+	type withUintptr struct {
+		N fOnly   `json:"n"`
+		F uintptr `json:"f"`
+		X int     `json:"x"`
+	}
+	leafEnv := map[string]string{
+		"DET_A_N_X": "1",
+		"DET_A_X":   "2",
+		"DET_A_N_F": "3",
+	}
+	// The parser only finds the key "k_b" with DET_K_B_X (the field X), since it sees the fields of an address.
+	// But the key "k" reads DET_K_B_X too, for its field B, like a field "listen_addr" next to a field "addr".
+	type withTaggedAddressA struct {
+		B address `json:"b_x"`
+		X string  `json:"x"`
+		A int     `json:"a"`
+	}
+	type withTaggedAddressZ struct {
+		B address `json:"b_x"`
+		X string  `json:"x"`
+		Z int     `json:"z"`
+	}
+	testSuites := []struct {
+		title string
+		// config returns a new map to decode the environment variables into.
+		config func() interface{}
+		env    map[string]string
+		result interface{}
+		err    string
+	}{
+		{
+			title:  "resolved by a variable of a parent field",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+			},
+			result: &map[string]value{"a": {X: 1, B: inner{X: 2}}},
+		},
+		{
+			title:  "resolved by a variable of a sibling field",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"DET_A_B_X": "1",
+				"DET_A_B_Y": "2",
+			},
+			result: &map[string]value{"a": {B: inner{X: 1, Y: 2}}},
+		},
+		{
+			title:  "not resolved",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"DET_A_B_X": "1",
+				"DET_C_B_X": "2",
+			},
+			err: "unable to choose the map key of the variable DET_A_B_X: too many possibilities available when choosing the key 'A'",
+		},
+		{
+			title:  "read by several keys",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+				// inner has no field Z, so DET_A_B_Z can only be the field Z of the key "a_b".
+				"DET_A_B_Z": "3",
+			},
+			err: "the variable DET_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys before its turn",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				// DET_A_A sorts before DET_A_B_X, so the key "a" reads DET_A_B_X before it is visited.
+				"DET_A_A":   "1",
+				"DET_A_B_X": "2",
+				"DET_A_B_Z": "3",
+			},
+			err: "the variable DET_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys of a map of slices",
+			config: func() interface{} { return &map[string][]element{} },
+			env: map[string]string{
+				"DET_A_0_X": "1",
+				// it can be the field B[0].X of the first element of the key "a",
+				// or the field X of the first element of the key "a_0_b".
+				"DET_A_0_B_0_X": "2",
+				"DET_A_0_B_0_Z": "3",
+			},
+			err: "the variable DET_A_0_B_0_X is read by several keys: 'a', 'a_0_b'",
+		},
+		{
+			title:  "read by several keys through a nested map",
+			config: func() interface{} { return &map[string]withMapBC{} },
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_Z": "2",
+				// The key "a" is decoded first, and its map BC reads it. Then the key "a_b" reads it for its field C.K.
+				"DET_A_B_C_K": "3",
+			},
+			err: "the variable DET_A_B_C_K is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "not read by a nested map of a key decoded after",
+			config: func() interface{} { return &map[string]withNestedMap{} },
+			env: map[string]string{
+				// it can be the field B.M.K of the key "a", or the key "k" of the field M of the key "a_b".
+				// The key "a" is decoded first and reads it. The map M of the key "a_b" only looks at the variables
+				// not read yet, so it doesn't read it.
+				"DET_A_B_M_K": "1",
+				"DET_A_B_Z":   "2",
+				"DET_A_M_X":   "3",
+			},
+			result: func() interface{} {
+				a := withNestedMap{M: map[string]int{"x": 3}}
+				a.B.M.K = 1
+				return &map[string]withNestedMap{"a": a, "a_b": {M: map[string]int{}, Z: 2}}
+			}(),
+		},
+		{
+			title:  "read by several keys of a map in the value",
+			config: func() interface{} { return &map[string]withMap{} },
+			env: map[string]string{
+				// they are all read to decode the key "k", and the map in its value reads DET_K_M_A_B_X for two keys.
+				"DET_K_M_A_X":   "1",
+				"DET_K_M_A_B_X": "2",
+				"DET_K_M_A_B_Z": "3",
+			},
+			err: "the variable DET_K_M_A_B_X is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by several keys through an encoding.TextUnmarshaler",
+			config: func() interface{} { return &map[string]withAddresses{} },
+			env: map[string]string{
+				"DET_K_A": "1",
+				// it can be the field B of the key "k", or the field X of the key "k_b".
+				"DET_K_B_X": "h:1",
+				"DET_K_B_Z": "2",
+			},
+			err: "the variable DET_K_B_X is read by several keys: 'k', 'k_b'",
+		},
+		{
+			title:  "found again by a variable read by an Unmarshaler",
+			config: func() interface{} { return &map[string]withSecret{} },
+			env: map[string]string{
+				"DET_API_LABELS_TEAM": "core",
+				// The Unmarshaler reads it without the map knowing, so it still finds the key "api" afterwards.
+				// Decoding this key again would lose the label, which the nested map already read.
+				"DET_API_SECRET": "s",
+			},
+			result: &map[string]withSecret{"api": {Labels: map[string]string{"team": "core"}, Secret: "s"}},
+		},
+		{
+			title:  "read twice by the same key",
+			config: func() interface{} { return &map[string]withInlined{} },
+			env: map[string]string{
+				// it is read by the field X of the inlined struct, and by the field X.
+				"DET_K_X": "1",
+				"DET_K_Y": "2",
+			},
+			result: &map[string]withInlined{"k": {S: xOnly{X: 1}, X: 1, Y: 2}},
+		},
+		{
+			title:  "not read by every key it can belong to",
+			config: func() interface{} { return &map[string]server{} },
+			env: map[string]string{
+				// it can be the field Address.Host of the key "a", or the field Host of the key "a_address".
+				// But the key "a" doesn't read it, because only DET_A_ADDRESS is read to decode the field Address.
+				"DET_A_ADDRESS_HOST": "h",
+				"DET_A_ADDRESS_X":    "2",
+				"DET_A_X":            "1",
+			},
+			result: &map[string]server{
+				"a":         {X: 1},
+				"a_address": {Host: "h", X: 2},
+			},
+		},
+		{
+			title:  "found by a variable it doesn't read",
+			config: func() interface{} { return &map[string]withAddress{} },
+			env: map[string]string{
+				"DET_B_A": "1",
+				// it can only be the field Z.Host of the key "b", but only DET_B_Z is read to decode the field Z.
+				// The key "b" is already decoded, so DET_B_Z_HOST is ignored.
+				"DET_B_Z_HOST": "h",
+			},
+			result: &map[string]withAddress{"b": {A: 1}},
+		},
+		{
+			title:  "not read by a key with a gap in the slice indexes",
+			config: func() interface{} { return &map[string]withSlice{} },
+			env: map[string]string{
+				// it can be the field X of the key "k_l_1", or the field X of the element L[1] of the key "k".
+				// But the key "k" doesn't read it, because the elements of a slice are read from the index 0.
+				"DET_K_L_1_X": "11",
+				"DET_K_L_1_Y": "5",
+				"DET_K_Y":     "1",
+			},
+			result: &map[string]withSlice{
+				"k":     {Y: 1},
+				"k_l_1": {Y: 5, X: 11},
+			},
+		},
+		{
+			title:  "read by a key through an element after the first",
+			config: func() interface{} { return &map[string]withSliceAndField{} },
+			env: map[string]string{
+				"DET_K_L_0_Y": "2",
+				// The key "k" reads it as the field X of the element L[1],
+				// so the key "k_l_1", only found through it, is skipped.
+				"DET_K_L_1_X": "3",
+			},
+			result: &map[string]withSliceAndField{"k": {L: []inner{{Y: 2}, {X: 3}}}},
+		},
+		{
+			title:  "not read by a field that isn't decoded",
+			config: func() interface{} { return &map[string]withInterface{} },
+			env: map[string]string{
+				// it can only be the field B.I of the key "a", since the interface I is not decoded.
+				// The key "a_b" doesn't read it, so it doesn't hide the key "a".
+				"DET_A_B_I":   "1",
+				"DET_A_B_B_I": "2",
+			},
+			result: &map[string]withInterface{
+				"a":   {B: iOnly{I: 1}},
+				"a_b": {B: iOnly{I: 2}},
+			},
+		},
+		{
+			title:  "not read by an array",
+			config: func() interface{} { return &map[string]withArray{} },
+			env: map[string]string{
+				"DET_A_B_I":   "1",
+				"DET_A_B_B_I": "2",
+			},
+			result: &map[string]withArray{
+				"a":   {B: iOnly{I: 1}},
+				"a_b": {B: iOnly{I: 2}},
+			},
+		},
+		{
+			title:  "not read by a pointer to a pointer",
+			config: func() interface{} { return &map[string]withPtrPtr{} },
+			env:    leafEnv,
+			// decode allocates the pointer F, but only follows one pointer, so it doesn't decode the second one.
+			result: &map[string]withPtrPtr{
+				"a":   {N: fOnly{F: 3}, X: 2, F: new(*int)},
+				"a_n": {X: 1, F: new(*int)},
+			},
+		},
+		{
+			title:  "not read by a func",
+			config: func() interface{} { return &map[string]withFunc{} },
+			env:    leafEnv,
+			result: &map[string]withFunc{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
+		},
+		{
+			title:  "not read by a chan",
+			config: func() interface{} { return &map[string]withChan{} },
+			env:    leafEnv,
+			result: &map[string]withChan{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
+		},
+		{
+			title:  "not read by a complex64",
+			config: func() interface{} { return &map[string]withComplex64{} },
+			env:    leafEnv,
+			result: &map[string]withComplex64{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
+		},
+		{
+			title:  "not read by a complex128",
+			config: func() interface{} { return &map[string]withComplex128{} },
+			env:    leafEnv,
+			result: &map[string]withComplex128{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
+		},
+		{
+			title:  "not read by a uintptr",
+			config: func() interface{} { return &map[string]withUintptr{} },
+			env:    leafEnv,
+			result: &map[string]withUintptr{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
+		},
+		{
+			title:  "finding a key only through a variable another key reads",
+			config: func() interface{} { return &map[string]withTaggedAddressA{} },
+			env: map[string]string{
+				"DET_K_A": "1",
+				// The key "k" is decoded first, since its name is shorter, and reads it.
+				// The key "k_b" is then only found through a variable already read, so it isn't decoded.
+				"DET_K_B_X": "h:1",
+			},
+			result: &map[string]withTaggedAddressA{"k": {B: address{Host: "h", Port: "1"}, A: 1}},
+		},
+		{
+			title:  "read by several keys, one of them found through it and through its own variable",
+			config: func() interface{} { return &map[string]withTaggedAddressZ{} },
+			env: map[string]string{
+				"DET_K_Z": "1",
+				// The key "k" reads it first. The key "k_b" is decoded too, since DET_K_B_Z finds it, and reads it.
+				"DET_K_B_X": "h:1",
+				"DET_K_B_Z": "2",
+			},
+			err: "the variable DET_K_B_X is read by several keys: 'k', 'k_b'",
+		},
+		{
+			title:  "finding a key only through a variable another key reads, sorted first",
+			config: func() interface{} { return &map[string]withTaggedAddressZ{} },
+			env: map[string]string{
+				// It sorts before DET_K_Z, but the key "k" is still decoded first.
+				"DET_K_B_X": "h:1",
+				"DET_K_Z":   "1",
+			},
+			result: &map[string]withTaggedAddressZ{"k": {B: address{Host: "h", Port: "1"}, Z: 1}},
+		},
+		{
+			title:  "read by several keys when one is an Unmarshaler",
+			config: func() interface{} { return &map[string]withSecretAndField{} },
+			env: map[string]string{
+				"DET_A_X":   "1",
+				"DET_A_B_X": "2",
+				// An Unmarshaler reads the environment itself: the key "a_b" reads it without the map knowing.
+				// So the key "a" reads it too, without an error.
+				"DET_A_B_S": "7",
+			},
+			result: &map[string]withSecretAndField{
+				"a":   {BS: 7, X: 1},
+				"a_b": {S: "7", X: 2},
+			},
+		},
+		{
+			title:  "read by an Unmarshaler only",
+			config: func() interface{} { return &map[string]withSecretAndField{} },
+			env: map[string]string{
+				"DET_A_B_X": "2",
+				// The Unmarshaler of the key "a_b" reads it without the map knowing,
+				// so it is still ambiguous once the key "a_b" is decoded.
+				"DET_A_B_S": "7",
+			},
+			err: "unable to choose the map key of the variable DET_A_B_S: too many possibilities available when choosing the key 'A'",
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			// The environment variables are stored in a map, which is iterated in a random order.
+			// Decoding several times makes sure the result doesn't depend on this order.
+			for i := 0; i < 50; i++ {
+				config := test.config()
+				err := Unmarshal(config, []string{"DET"})
+				if test.err != "" {
+					if !assert.EqualError(t, err, test.err) {
+						return
+					}
+					continue
+				}
+				if !assert.NoError(t, err) || !assert.Equal(t, test.result, config) {
+					return
+				}
+			}
+		})
+	}
+}
+
+func TestUnmarshalMapWithAmbiguousVariableWrapsTheParserError(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+	}
+	// WRAP_A_B_X can be the field B.X of the key "a", or the field X of the key "a_b".
+	type value struct {
+		X int   `json:"x"`
+		B inner `json:"b"`
+	}
+	t.Setenv("WRAP_A_B_X", "1")
+	err := Unmarshal(&map[string]value{}, []string{"WRAP"})
+	assert.EqualError(t, errors.Unwrap(err), "too many possibilities available when choosing the key 'A'")
+}
+
+// unmarshalerLamenv is the Lamenv that sharedDefaults and lamenvString use, like a Lamenv kept in a package variable.
+var unmarshalerLamenv *Lamenv
+
+// sharedDefaults implements Unmarshaler by reading a section shared by every key, SHARED_DEFAULT, with the same Lamenv.
+type sharedDefaults struct {
+	Timeout int
+}
+
+func (s *sharedDefaults) UnmarshalEnv(_ []string) error {
+	var section struct {
+		Timeout int `json:"timeout"`
+	}
+	err := unmarshalerLamenv.Unmarshal(&section, []string{"SHARED", "DEFAULT"})
+	s.Timeout = section.Timeout
+	return err
+}
+
+// lamenvString implements Unmarshaler by decoding the variable named after it with unmarshalerLamenv.
+type lamenvString string
+
+func (s *lamenvString) UnmarshalEnv(parts []string) error {
+	var value string
+	err := unmarshalerLamenv.Unmarshal(&value, parts)
+	*s = lamenvString(value)
+	return err
+}
+
+// passwordOrFile implements Unmarshaler like a password that can be given in a file instead: with unmarshalerLamenv,
+// it reads the variable named after it, and the one ending with _FILE, which holds the path of the file.
+type passwordOrFile struct {
+	Password string
+	File     string
+}
+
+func (p *passwordOrFile) UnmarshalEnv(parts []string) error {
+	if err := unmarshalerLamenv.Unmarshal(&p.Password, parts); err != nil {
+		return err
+	}
+	return unmarshalerLamenv.Unmarshal(&p.File, append(append([]string{}, parts...), "file"))
+}
+
+func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) {
+	// SAME_A_B_S can be the field S of the key "a_b", or the field BS of the key "a".
+	type value struct {
+		S  lamenvString `json:"s"`
+		BS int          `json:"b_s"`
+		X  int          `json:"x"`
+	}
+	// Unlike the variables read by a type reading the environment itself (see the type secretString),
+	// the ones read with the same Lamenv are known.
+	testSuites := []struct {
+		title string
+		// config returns a new map to decode the environment variables into.
+		config func() interface{}
+		env    map[string]string
+		result interface{}
+		err    string
+	}{
+		{
+			title:  "read by several keys",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"SAME_A_X":   "1",
+				"SAME_A_B_X": "2",
+				"SAME_A_B_S": "7",
+			},
+			err: "the variable SAME_A_B_S is read by several keys: 'a', 'a_b'",
+		},
+		{
+			title:  "read by an Unmarshaler only",
+			config: func() interface{} { return &map[string]value{} },
+			env: map[string]string{
+				"SAME_A_B_X": "2",
+				"SAME_A_B_S": "7",
+			},
+			result: &map[string]value{"a_b": {S: "7", X: 2}},
+		},
+		{
+			title:  "read by several keys, as the variable named after one of them",
+			config: func() interface{} { return &map[string]passwordOrFile{} },
+			env: map[string]string{
+				"SAME_DB": "secret",
+				// It is the file of the key "db", and the password of the key "db_file", found through SAME_DB_FILE_FILE.
+				"SAME_DB_FILE":      "/run/secrets/db",
+				"SAME_DB_FILE_FILE": "/run/secrets/db_file",
+			},
+			err: "the variable SAME_DB_FILE is read by several keys: 'db', 'db_file'",
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			for i := 0; i < 50; i++ {
+				unmarshalerLamenv = New()
+				config := test.config()
+				err := unmarshalerLamenv.Unmarshal(config, []string{"SAME"})
+				if test.err != "" {
+					if !assert.EqualError(t, err, test.err) {
+						return
+					}
+					continue
+				}
+				if !assert.NoError(t, err) || !assert.Equal(t, test.result, config) {
+					return
+				}
+			}
+		})
+	}
+}
+
+func TestUnmarshalMapWithSharedVariableReadByUnmarshaler(t *testing.T) {
+	type database struct {
+		Host     string         `json:"host"`
+		Defaults sharedDefaults `json:"defaults"`
+	}
+	// SHARED_DEFAULT_TIMEOUT is read for every key. But it isn't a variable of a key:
+	// the variables of the key "d" are SHARED_D, and the ones starting with SHARED_D_.
+	testSuites := []struct {
+		title  string
+		prefix []string
+		env    map[string]string
+		result map[string]database
+	}{
+		{
+			title:  "outside the variables of the map",
+			prefix: []string{"SHARED", "DB"},
+			env: map[string]string{
+				"SHARED_DEFAULT_TIMEOUT": "30",
+				"SHARED_DB_A_HOST":       "ha",
+				"SHARED_DB_B_HOST":       "hb",
+			},
+			result: map[string]database{
+				"a": {Host: "ha", Defaults: sharedDefaults{Timeout: 30}},
+				"b": {Host: "hb", Defaults: sharedDefaults{Timeout: 30}},
+			},
+		},
+		{
+			title:  "starting with the name of the keys",
+			prefix: []string{"SHARED"},
+			env: map[string]string{
+				"SHARED_DEFAULT_TIMEOUT": "30",
+				"SHARED_D_HOST":          "hd",
+				"SHARED_DE_HOST":         "hde",
+			},
+			result: map[string]database{
+				"d":  {Host: "hd", Defaults: sharedDefaults{Timeout: 30}},
+				"de": {Host: "hde", Defaults: sharedDefaults{Timeout: 30}},
+			},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			for i := 0; i < 50; i++ {
+				unmarshalerLamenv = New()
+				c := map[string]database{}
+				if !assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, test.prefix)) || !assert.Equal(t, test.result, c) {
+					return
+				}
+			}
+		})
+	}
+}
+
+func TestUnmarshalMapWithKeyFoundThroughSharedSection(t *testing.T) {
+	type database struct {
+		Host     string         `json:"host"`
+		Timeout  int            `json:"timeout"`
+		Defaults sharedDefaults `json:"defaults"`
+	}
+	// SHARED_DEFAULT_TIMEOUT is the section sharedDefaults reads for every key, and the timeout of the key "default".
+	// The other key only reads it through its Unmarshaler, so whether the key "default" is decoded
+	// mustn't depend on whether the name of the other key sorts before or after it.
+	for _, other := range []string{"A", "X"} {
+		t.Run(other, func(t *testing.T) {
+			t.Setenv("SHARED_DEFAULT_TIMEOUT", "30")
+			t.Setenv("SHARED_"+other+"_HOST", "h")
+			unmarshalerLamenv = New()
+			c := map[string]database{}
+			if assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, []string{"SHARED"})) {
+				assert.Equal(t, map[string]database{
+					"default":              {Timeout: 30, Defaults: sharedDefaults{Timeout: 30}},
+					strings.ToLower(other): {Host: "h", Defaults: sharedDefaults{Timeout: 30}},
+				}, c)
+			}
+		})
+	}
+}
+
+// fallbackURL implements Unmarshaler by decoding, with unmarshalerLamenv, the URL of the section its variable names.
+type fallbackURL string
+
+func (f *fallbackURL) UnmarshalEnv(parts []string) error {
+	section, ok := os.LookupEnv(buildEnvVariable(parts))
+	if !ok {
+		return nil
+	}
+	var s struct {
+		URL string `json:"url"`
+	}
+	err := unmarshalerLamenv.Unmarshal(&s, strings.Split(section, "_"))
+	*f = fallbackURL(s.URL)
+	return err
+}
+
+func TestUnmarshalMapWithKeyReadByAnotherKeyThroughTheSameLamenv(t *testing.T) {
+	type service struct {
+		URL      string      `json:"url"`
+		Fallback fallbackURL `json:"fallback"`
+	}
+	// The key "primary" falls back on the other key. Whether that key sorts before or after "primary",
+	// its variable is its own: the key "primary" only reads it through its Unmarshaler.
+	for _, other := range []string{"BACKUP", "SECONDARY"} {
+		t.Run(other, func(t *testing.T) {
+			t.Setenv("FBK_PRIMARY_URL", "one")
+			t.Setenv("FBK_PRIMARY_FALLBACK", "FBK_"+other)
+			t.Setenv("FBK_"+other+"_URL", "two")
+			unmarshalerLamenv = New()
+			m := map[string]service{}
+			if assert.NoError(t, unmarshalerLamenv.Unmarshal(&m, []string{"FBK"})) {
+				assert.Equal(t, map[string]service{
+					"primary":              {URL: "one", Fallback: "two"},
+					strings.ToLower(other): {URL: "two"},
+				}, m)
+			}
+		})
+	}
+}
+
+// sharedLimits implements Unmarshaler by reading a section shared by every key, SHARED_DEFAULT, with the same Lamenv.
+type sharedLimits struct {
+	MaxConn int
+}
+
+func (s *sharedLimits) UnmarshalEnv(_ []string) error {
+	var section struct {
+		MaxConn int `json:"max_conn"`
+	}
+	err := unmarshalerLamenv.Unmarshal(&section, []string{"SHARED", "DEFAULT"})
+	s.MaxConn = section.MaxConn
+	return err
+}
+
+func TestUnmarshalMapWithAmbiguousSharedVariableReadByUnmarshaler(t *testing.T) {
+	// SHARED_DEFAULT_MAX_CONN can be the field MaxConn of the key "default", or the field Conn of the key "default_max".
+	// The key "a" reads it through its Unmarshaler, with the same Lamenv, so it doesn't fail,
+	// even if it isn't a variable of the key "a".
+	type pool struct {
+		Host    string       `json:"host"`
+		Conn    int          `json:"conn"`
+		MaxConn int          `json:"max_conn"`
+		Limits  sharedLimits `json:"limits"`
+	}
+	t.Setenv("SHARED_DEFAULT_MAX_CONN", "10")
+	t.Setenv("SHARED_A_HOST", "h")
+	unmarshalerLamenv = New()
+	c := map[string]pool{}
+	if assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, []string{"SHARED"})) {
+		assert.Equal(t, map[string]pool{"a": {Host: "h", Limits: sharedLimits{MaxConn: 10}}}, c)
+	}
+}
+
+func TestUnmarshalMapDropsTheVariablesReadByItsKeys(t *testing.T) {
+	type inner struct {
+		B int `json:"b"`
+	}
+	type value struct {
+		A int              `json:"a"`
+		N map[string]inner `json:"n"`
+	}
+	t.Setenv("DROP_M_K_A", "1")
+	t.Setenv("DROP_M_K_N_J_B", "2")
+	// the key "l" is decoded after the key "k" and its inner key "j": what it reads is only recorded for it.
+	t.Setenv("DROP_M_L_A", "3")
+	var c struct {
+		M map[string]value `json:"m"`
+	}
+	l := New()
+	if !assert.NoError(t, l.Unmarshal(&c, []string{"DROP"})) {
+		return
+	}
+	assert.Equal(t, map[string]value{
+		"k": {A: 1, N: map[string]inner{"j": {B: 2}}},
+		"l": {A: 3, N: map[string]inner{}},
+	}, c.M)
+	// A Lamenv kept to decode again doesn't keep the variables read by the keys of the maps decoded before.
+	assert.NotZero(t, cap(l.keyReads))
+	for depth, reads := range l.keyReads[:cap(l.keyReads)] {
+		assert.Nil(t, reads, "variables read by a key at the depth %d", depth)
+	}
+}
+
+func TestUnmarshalMapFillsTheKeysAlreadyThere(t *testing.T) {
+	// Like a struct field or an element of a slice (see TestUnmarshalWithOverriding), the value of a key already in
+	// the map is decoded in place: the variables read update it, and what they don't set keeps its value.
+	type entry struct {
+		L []string `json:"l"`
+		B string   `json:"b"`
+	}
+	type withAddress struct {
+		A address `json:"a"`
+		B string  `json:"b"`
+	}
+	testSuites := []struct {
+		title string
+		// config is the map to decode the environment variables into, already filled.
+		config interface{}
+		env    map[string]string
+		result interface{}
+	}{
+		{
+			title:  "variable read",
+			config: &map[string]entry{"k": {L: []string{"a", "b"}, B: "keep"}},
+			env:    map[string]string{"FILL_K_L_0": "x"},
+			result: &map[string]entry{"k": {L: []string{"x", "b"}, B: "keep"}},
+		},
+		{
+			title:  "pointer",
+			config: &map[string]*entry{"k": {B: "keep"}},
+			env:    map[string]string{"FILL_K_L_0": "x"},
+			result: &map[string]*entry{"k": {L: []string{"x"}, B: "keep"}},
+		},
+		{
+			title:  "key found through a variable it doesn't read",
+			config: &map[string]withAddress{"k": {A: address{Host: "h", Port: "1"}, B: "keep"}},
+			// The parser sees the field port of the address, while the decoder only reads FILL_K_A.
+			// So the key "k" is decoded, without reading anything.
+			env:    map[string]string{"FILL_K_A_PORT": "2"},
+			result: &map[string]withAddress{"k": {A: address{Host: "h", Port: "1"}, B: "keep"}},
+		},
+		{
+			title:  "index without the index 0",
+			config: &map[string][]string{"k": {"a", "b"}},
+			// The decoder stops at the missing index 0, so it doesn't read the index 1.
+			// Whether the parser finds the key "k" through it or not, the value of the key is left as it is.
+			env:    map[string]string{"FILL_K_1": "x"},
+			result: &map[string][]string{"k": {"a", "b"}},
+		},
+		{
+			title:  "new key",
+			config: &map[string]entry{"k": {B: "keep"}},
+			env:    map[string]string{"FILL_J_B": "new"},
+			result: &map[string]entry{"k": {B: "keep"}, "j": {B: "new"}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			if assert.NoError(t, Unmarshal(test.config, []string{"FILL"})) {
+				assert.Equal(t, test.result, test.config)
+			}
+		})
+	}
+}
+
+func TestUnmarshalMapWithKeyOfNamedType(t *testing.T) {
+	// The type of the keys can be any type whose kind is string, not only the type string.
+	type name string
+	type value struct {
+		B bool `json:"b"`
+	}
+	t.Run("value decoded", func(t *testing.T) {
+		t.Setenv("NAMED_K_B", "true")
+		c := map[name]value{"j": {B: true}}
+		assert.NotPanics(t, func() {
+			assert.NoError(t, Unmarshal(&c, []string{"NAMED"}))
+		})
+		assert.Equal(t, map[name]value{"j": {B: true}, "k": {B: true}}, c)
+	})
+	t.Run("value not decoded", func(t *testing.T) {
+		t.Setenv("NAMED_K_B", "maybe")
+		c := map[name]value{}
+		assert.NotPanics(t, func() {
+			assert.ErrorContains(t, Unmarshal(&c, []string{"NAMED"}), `parsing "maybe": invalid syntax`)
+		})
+	})
+}
+
+func TestUnmarshalEveryNativeKind(t *testing.T) {
+	// Each kind the method decodeNative decodes reads its variable.
+	type natives struct {
+		S   string  `json:"s"`
+		B   bool    `json:"b"`
+		I   int     `json:"i"`
+		I8  int8    `json:"i8"`
+		I16 int16   `json:"i16"`
+		I32 int32   `json:"i32"`
+		I64 int64   `json:"i64"`
+		U   uint    `json:"u"`
+		U8  uint8   `json:"u8"`
+		U16 uint16  `json:"u16"`
+		U32 uint32  `json:"u32"`
+		U64 uint64  `json:"u64"`
+		F32 float32 `json:"f32"`
+		F64 float64 `json:"f64"`
+	}
+	for name, value := range map[string]string{
+		"S": "s", "B": "true", "I": "-1", "I8": "-8", "I16": "-16", "I32": "-32", "I64": "-64",
+		"U": "1", "U8": "8", "U16": "16", "U32": "32", "U64": "64", "F32": "0.5", "F64": "1.5",
+	} {
+		t.Setenv("NATIVE_"+name, value)
+	}
+	result := natives{}
+	if assert.NoError(t, Unmarshal(&result, []string{"NATIVE"})) {
+		assert.Equal(t, natives{
+			S: "s", B: true, I: -1, I8: -8, I16: -16, I32: -32, I64: -64,
+			U: 1, U8: 8, U16: 16, U32: 32, U64: 64, F32: 0.5, F64: 1.5,
+		}, result)
 	}
 }
 

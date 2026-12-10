@@ -80,6 +80,22 @@ type Marshaler interface {
 // the same environment variable for different field in the struct (that could be at different depth).
 // It's usually because when using a map, the method has to guess which key to use to unmarshal the environment variable.
 // And sometimes, it's possible there are several keys found.
+// It doesn't fail when the ambiguous variable is read to unmarshal a key found through other environment variables.
+// The keys are decoded in the order of their names, sorted like sort.Strings does, so a key is decoded before the keys
+// whose names start with its name. A key found only through variables already read as the variables of another key
+// (the ones named after that key, or starting with its name followed by an underscore) is not decoded:
+// like an ambiguous variable, such a variable belongs to the key reading it.
+// It fails if the same environment variable is read to unmarshal several keys, unless the key decoded after would
+// read it through a map in its value: such a map only looks at the variables not read yet, so only the first key
+// gets it.
+// A type implementing Unmarshaler that reads the environment itself, with os.Getenv for example, reads variables
+// that are not known: reading one of them to unmarshal several keys doesn't fail, and an ambiguous one fails even if
+// a key reads it. The variables it reads with the method Unmarshal of the same Lamenv are known, like the others.
+// Only the variables named after a key, or starting with its name followed by an underscore, count for this key,
+// so a variable read for every key, like a section they share, doesn't fail. A map in such a section is only filled
+// for the first key reading it, since a map only looks at the variables not read yet.
+// The value of a key already in the map is decoded in place, like a struct field: the variables read update it,
+// and what they don't set keeps its value.
 //
 // Example of how to use it with the following environment variables available:
 //    MY_PREFIX_A = 1
@@ -133,6 +149,9 @@ type Lamenv struct {
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
+	// keyReads contains, for each map key being decoded, the environment variables read to decode its value.
+	// When a map is in the value of another map, the keys of the inner map come after the key of the outer map.
+	keyReads [][]string
 	// env is the map that is representing the list of the environment variable visited
 	// The key is the name of the variable.
 	// The value is not important, since once the variable would be used, then the key will be removed
