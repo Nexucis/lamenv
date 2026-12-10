@@ -195,6 +195,8 @@ func Unmarshal(object interface{}, parts []string) error {
 //
 //     omitempty              Only include the field if it's not set to the zero
 //                            value for the type or to empty slices or maps.
+//                            A field is also omitted when its method IsZero
+//                            returns true, like a zero time.Time.
 //                            Zero valued structs will be omitted if all their public
 //                            fields are zero.
 //
