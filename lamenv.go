@@ -86,6 +86,7 @@ func (e *InvalidUnmarshalError) Error() string {
 // uppercased as the default key. Custom keys can be defined via the
 // "json", "yaml" and "mapstructure" name in the field tag.
 // The key is optional: a tag without a key, like `json:",omitempty"`, keeps the field name.
+// The spaces around an option are ignored.
 // If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
 // then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 // Only the first of them found on the field is used, options included, even when it gives no key:
@@ -187,6 +188,7 @@ func Unmarshal(object interface{}, parts []string) error {
 //     `(...) json|yaml|mapstructure:"[<key>][,<flag1>[,<flag2>]]" (...)`
 //
 // The key is optional and defaults to the name of the field.
+// The spaces around an option are ignored.
 // If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
 // then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 // Only the first of them found on the field is used, options included, even when it gives no key:
@@ -392,6 +394,7 @@ type fieldTag struct {
 // parseFieldTag reads the first tag of tagSupports found on the field.
 // The key is the part before the first comma, and the options are the parts after it:
 // inline, squash and omitempty are only options there, never the key.
+// The spaces around an option are ignored, whereas the key is used as it is.
 func parseFieldTag(field reflect.StructField, tagSupports []string) fieldTag {
 	result := fieldTag{name: field.Name}
 	for _, tagSupport := range tagSupports {
@@ -406,7 +409,7 @@ func parseFieldTag(field reflect.StructField, tagSupports []string) fieldTag {
 			result.name = values[0]
 		}
 		for _, option := range values[1:] {
-			switch option {
+			switch strings.TrimSpace(option) {
 			case inline, squash:
 				result.inline = true
 			case omitempty:
