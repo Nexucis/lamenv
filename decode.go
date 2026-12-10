@@ -18,7 +18,7 @@ const (
 	inline    = "inline"
 )
 
-var durationType = reflect.TypeOf(time.Duration(0))
+var durationType = reflect.TypeFor[time.Duration]()
 
 func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	if stop, err := l.stopRecursion(conf.Type(), parts); stop || err != nil {
@@ -355,8 +355,8 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if ptr.Implements(reflect.TypeOf((*Unmarshaler)(nil)).Elem()) ||
-		ptr.Implements(reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()) {
+	if ptr.Implements(reflect.TypeFor[Unmarshaler]()) ||
+		ptr.Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
 		// the method decode calls the method of the interface, without decoding the fields, so it can't recurse.
 		// The struct type is being decoded field by field because it was reached through a named pointer type,
 		// which has no method.
@@ -409,10 +409,10 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 	}
 	// the full slice expression makes append copy the slice, which is shared with the caller.
 	seen = append(seen[:len(seen):len(seen)], t)
-	unmarshaler := reflect.TypeOf((*Unmarshaler)(nil)).Elem()
-	textUnmarshaler := reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	unmarshaler := reflect.TypeFor[Unmarshaler]()
+	textUnmarshaler := reflect.TypeFor[encoding.TextUnmarshaler]()
+	for field := range t.Fields() {
+		field := field
 		if len(field.PkgPath) > 0 {
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
@@ -524,8 +524,8 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 }
 
 var (
-	unmarshalerType     = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
-	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+	unmarshalerType     = reflect.TypeFor[Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
 // hasVariable returns false when no environment variable can be decoded into a value of the type t
@@ -586,8 +586,8 @@ func (l *Lamenv) inlineHasVariable(t reflect.Type, parts []string, checked map[r
 		checked = make(map[reflect.Type]bool)
 	}
 	checked[t] = true
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for field := range t.Fields() {
+		field := field
 		if len(field.PkgPath) > 0 {
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
