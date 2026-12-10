@@ -566,6 +566,40 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "map of slice ignoring a variable that doesn't match the slice",
+			parts: []string{"STRAY"},
+			config: &struct {
+				Map map[string][]string `json:"map"`
+			}{},
+			env: map[string]string{
+				"STRAY_MAP_A_0":       "a",
+				"STRAY_MAP_API_0_URL": "y",
+				"STRAY_MAP_API_2_URL": "x",
+			},
+			result: &struct {
+				Map map[string][]string `json:"map"`
+			}{
+				Map: map[string][]string{"a": {"a"}},
+			},
+		},
+		{
+			title: "map of slice of slices",
+			parts: []string{"NESTED"},
+			config: &struct {
+				Map map[string][][]int `json:"map"`
+			}{},
+			env: map[string]string{
+				"NESTED_MAP_K_0_0": "1",
+				"NESTED_MAP_K_0_1": "2",
+				"NESTED_MAP_K_1_0": "3",
+			},
+			result: &struct {
+				Map map[string][][]int `json:"map"`
+			}{
+				Map: map[string][][]int{"k": {{1, 2}, {3}}},
+			},
+		},
+		{
 			title: "map of complex type",
 			config: &struct {
 				Map map[string]struct {

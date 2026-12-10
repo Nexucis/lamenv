@@ -53,6 +53,11 @@ type Marshaler interface {
 // The object parameter must not be nil.
 // The parts can be used to inject a prefix of the environment variable
 //
+// The elements of a slice are read from the variables named after their index, like APP_HOSTS_0 and APP_HOSTS_1,
+// or starting with it followed by an underscore for a slice of struct, like APP_HOSTS_0_NAME.
+// The indexes start at 0 and are written like Go writes an integer, without sign or leading zero:
+// the decoding stops at the first missing index.
+//
 // Struct fields are only unmarshalled if they are exported (have an
 // upper case first letter), and are unmarshalled using the field name
 // uppercased as the default key. Custom keys can be defined via the

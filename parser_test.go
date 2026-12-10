@@ -37,7 +37,7 @@ func TestNew(t *testing.T) {
 			config: []string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 		},
@@ -46,7 +46,7 @@ func TestNew(t *testing.T) {
 			config: [1]string{"test"},
 			result: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 		},
@@ -90,12 +90,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_0",
+						value:    "SLICE_" + sliceIndex,
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_0",
+						value:    "ARRAY_" + sliceIndex,
 						children: nil,
 					},
 					{
@@ -118,7 +118,7 @@ func TestNew(t *testing.T) {
 			}{},
 			result: &ring{
 				kind:  root,
-				value: "0",
+				value: sliceIndex,
 				children: []*ring{
 					{
 						kind:     leaf,
@@ -137,12 +137,12 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:     leaf,
-						value:    "SLICE_0",
+						value:    "SLICE_" + sliceIndex,
 						children: nil,
 					},
 					{
 						kind:     leaf,
-						value:    "ARRAY_0",
+						value:    "ARRAY_" + sliceIndex,
 						children: nil,
 					},
 					{
@@ -234,11 +234,11 @@ func TestNew(t *testing.T) {
 										children: []*ring{
 											{
 												kind:  node,
-												value: "SLICE_0",
+												value: "SLICE_" + sliceIndex,
 												children: []*ring{
 													{
 														kind:  node,
-														value: "ARRAY_0",
+														value: "ARRAY_" + sliceIndex,
 														children: []*ring{
 															{
 																kind:     deadLeaf,
@@ -268,7 +268,7 @@ func TestNew(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:     leaf,
@@ -393,7 +393,7 @@ func TestPathPossibility(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:     leaf,
@@ -432,7 +432,7 @@ func TestPathPossibility(t *testing.T) {
 					},
 					{
 						kind:  nodeSquashed,
-						value: "0",
+						value: sliceIndex,
 						children: []*ring{
 							{
 								kind:  node,
@@ -492,14 +492,12 @@ func TestPossiblePrefix(t *testing.T) {
 			pos:   0,
 			result: []possiblePrefix{
 				{
-					value:    "a",
-					startPos: 1,
-					endPos:   2,
+					value:  "a",
+					endPos: 2,
 				},
 				{
-					value:    "a_b_c",
-					startPos: 3,
-					endPos:   4,
+					value:  "a_b_c",
+					endPos: 4,
 				},
 			},
 		},
@@ -533,7 +531,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 2",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_0",
@@ -543,7 +541,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 3",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_b_c_d_0",
@@ -553,7 +551,7 @@ func TestGuessPrefix(t *testing.T) {
 			title: "leaf 4",
 			r: &ring{
 				kind:     leaf,
-				value:    "0",
+				value:    sliceIndex,
 				children: nil,
 			},
 			part:   "a_b_0_0_0",
@@ -797,6 +795,173 @@ func TestGuessPrefix(t *testing.T) {
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
 			prefix, err := guessPrefix(strings.Split(test.part, "_"), test.r)
+			if test.err != "" {
+				assert.EqualError(t, err, test.err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, test.result, prefix)
+		})
+	}
+}
+
+func TestGuessPrefixWithSliceIndex(t *testing.T) {
+	type elem struct {
+		X int `json:"x"`
+	}
+	type slice struct {
+		L []elem `json:"l"`
+	}
+	type sliceAndField struct {
+		X int    `json:"x"`
+		L []elem `json:"l"`
+	}
+	testSuites := []struct {
+		title  string
+		config interface{}
+		part   string
+		result string
+		err    string
+	}{
+		{
+			title:  "index 0",
+			config: slice{},
+			part:   "K_L_0_X",
+			result: "K",
+		},
+		{
+			title:  "index other than 0",
+			config: slice{},
+			part:   "K_L_1_X",
+			result: "K",
+		},
+		{
+			title:  "index with several digits",
+			config: slice{},
+			part:   "K_L_12_X",
+			result: "K",
+		},
+		{
+			title:  "not an index",
+			config: slice{},
+			part:   "K_L_A_X",
+			result: "",
+		},
+		{
+			title:  "index written differently than the decoder does",
+			config: slice{},
+			part:   "K_L_01_X",
+			result: "",
+		},
+		{
+			title:  "index written with a plus sign",
+			config: slice{},
+			part:   "K_L_+1_X",
+			result: "",
+		},
+		{
+			title:  "zero written with a minus sign",
+			config: slice{},
+			part:   "K_L_-0_X",
+			result: "",
+		},
+		{
+			title:  "index other than 0 followed by a field of the value",
+			config: sliceAndField{},
+			// it can be the field X of the key "K_L_1", or the field X of the second element of L for the key "K".
+			part: "K_L_1_X",
+			err:  "too many possibilities available when choosing the key 'K'",
+		},
+		{
+			title:  "slice of native type",
+			config: []int{},
+			part:   "K_3",
+			result: "K",
+		},
+		{
+			title:  "negative index",
+			config: slice{},
+			part:   "K_L_-1_X",
+			result: "",
+		},
+		{
+			title:  "index too large for an int",
+			config: slice{},
+			// the smallest index too large for an int64, which still fits in a uint64.
+			part:   "K_L_9223372036854775808_X",
+			result: "",
+		},
+		{
+			title:  "part spelled like the token",
+			config: slice{},
+			part:   "K_L_" + sliceIndex + "_X",
+			result: "",
+		},
+		{
+			title: "slice and a field named like one of its elements",
+			config: struct {
+				L  []int `json:"l"`
+				L1 int   `json:"l_1"`
+			}{},
+			// it can be the field l_1, or the second element of l, both for the key "K".
+			part: "K_L_1",
+			err:  "too many possibilities available when choosing the key 'K'",
+		},
+		{
+			title:  "slice of native type followed by another part",
+			config: []string{},
+			part:   "API_2_URL",
+			result: "",
+		},
+		{
+			title:  "slice of native type, index 0 followed by another part",
+			config: []string{},
+			part:   "API_0_URL",
+			result: "",
+		},
+		{
+			title:  "slice of slices of native type",
+			config: [][]int{},
+			part:   "K_0_1",
+			result: "K",
+		},
+		{
+			title: "field named *",
+			config: struct {
+				Star int `json:"*"`
+			}{},
+			part:   "K_*",
+			result: "K",
+		},
+		{
+			title: "field named * and an index",
+			config: struct {
+				Star int `json:"*"`
+			}{},
+			part:   "K_0",
+			result: "",
+		},
+		{
+			title: "field named index",
+			config: struct {
+				Index int `json:"index"`
+			}{},
+			part:   "K_INDEX",
+			result: "K",
+		},
+		{
+			title: "field named index and an index",
+			config: struct {
+				Index int `json:"index"`
+			}{},
+			part:   "K_0",
+			result: "",
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			r := newRing(reflect.TypeOf(test.config), defaultTagSupported)
+			prefix, err := guessPrefix(strings.Split(test.part, "_"), r)
 			if test.err != "" {
 				assert.EqualError(t, err, test.err)
 				return
