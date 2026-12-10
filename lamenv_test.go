@@ -859,7 +859,8 @@ func TestUnmarshalNumberRange(t *testing.T) {
 		{
 			title:  "uint64 negative, not a number, starting with digits beyond the range of a uint64",
 			config: &struct{ A uint64 }{},
-			// strconv stops at the digit overflowing 64 bits, before reading the x.
+			// strconv.ParseInt returns a range error for it: it stops at the digit overflowing 64 bits,
+			// before reading the x. isNegativeInteger looks at the whole value, so the x makes it a syntax error.
 			env: map[string]string{"NUM_A": "-99999999999999999999x"},
 			err: strconv.ErrSyntax,
 		},
