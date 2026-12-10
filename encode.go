@@ -147,6 +147,13 @@ func isZero(v reflect.Value) bool {
 		return v.Len() == 0
 	case reflect.Map:
 		return v.Len() == 0
+	case reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if !isZero(v.Index(i)) {
+				return false
+			}
+		}
+		return true
 	case reflect.Int,
 		reflect.Int8,
 		reflect.Int16,

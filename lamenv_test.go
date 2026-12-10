@@ -4974,3 +4974,44 @@ func TestMarshalOmitemptyWithIsZero(t *testing.T) {
 		})
 	}
 }
+
+func TestMarshalOmitemptyArray(t *testing.T) {
+	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	type inner struct {
+		A [2]int `json:"a"`
+	}
+	type object struct {
+		A [2]int       `json:"a,omitempty"`
+		S inner        `json:"s,omitempty"`
+		T [1]time.Time `json:"t,omitempty"`
+		I [1]any       `json:"i,omitempty"`
+	}
+	names := []string{"OMITARR_A_0", "OMITARR_A_1", "OMITARR_S_A_0", "OMITARR_S_A_1", "OMITARR_T_0", "OMITARR_I_0"}
+	for _, tc := range []struct {
+		name     string
+		input    object
+		expected map[string]string
+	}{
+		{name: "zero array", input: object{}, expected: map[string]string{}},
+		{name: "array with a non zero element", input: object{A: [2]int{0, 3}}, expected: map[string]string{"OMITARR_A_0": "0", "OMITARR_A_1": "3"}},
+		{name: "struct holding a zero array", input: object{S: inner{}}, expected: map[string]string{}},
+		{name: "array of times set", input: object{T: [1]time.Time{at}}, expected: map[string]string{"OMITARR_T_0": "2024-01-02T03:04:05Z"}},
+		{name: "array of zero times", input: object{T: [1]time.Time{}}, expected: map[string]string{}},
+		{name: "array of an interface holding a nil pointer", input: object{I: [1]any{(*time.Time)(nil)}}, expected: map[string]string{}},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			for _, name := range names {
+				t.Setenv(name, "")
+				require.NoError(t, os.Unsetenv(name))
+			}
+			require.NoError(t, Marshal(tc.input, []string{"OMITARR"}))
+			for _, name := range names {
+				value, exist := os.LookupEnv(name)
+				expected, expectedExist := tc.expected[name]
+				assert.Equal(t, expectedExist, exist, name)
+				assert.Equal(t, expected, value, name)
+			}
+		})
+	}
+}
