@@ -311,11 +311,13 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 	// readBy contains the variables read to decode the keys, associated to the key reading them.
 	readBy := make(map[string]string)
 	for _, keyString := range keys {
-		if !l.hasUnread(keyVariables[keyString]) {
-			// Every variable finding the key has been read to decode a key before. Like an ambiguous variable,
-			// such a variable belongs to the key reading it, which happens when the parser and the decoder see a field
-			// differently, like a struct implementing encoding.TextUnmarshaler: the parser sees its fields,
+		if ownedByDecodedKeys(keyVariables[keyString], readBy) {
+			// Every variable finding the key has been read as a variable of a key decoded before. Like an ambiguous
+			// variable, such a variable belongs to the key reading it, which happens when the parser and the decoder see
+			// a field differently, like a struct implementing encoding.TextUnmarshaler: the parser sees its fields,
 			// while the decoder reads the variable named after it.
+			// A variable read by a key without being one of its variables, like the section of another key read by a type
+			// implementing Unmarshaler with the same Lamenv, doesn't belong to it.
 			continue
 		}
 		keyVariable := buildEnvVariable(append(parts, keyString))
@@ -362,14 +364,14 @@ func (l *Lamenv) decodeMapValue(value reflect.Value, parts []string) ([]string, 
 	return l.keyReads[depth], err
 }
 
-// hasUnread returns true if one of the environment variables is not read yet.
-func (l *Lamenv) hasUnread(variables []string) bool {
+// ownedByDecodedKeys returns true if every environment variable was read as a variable of a key decoded before.
+func ownedByDecodedKeys(variables []string, readBy map[string]string) bool {
 	for _, variable := range variables {
-		if _, ok := l.env[variable]; ok {
-			return true
+		if _, ok := readBy[variable]; !ok {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // consume removes the environment variable from the ones left to decode,

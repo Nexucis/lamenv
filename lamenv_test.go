@@ -1806,6 +1806,104 @@ func TestUnmarshalMapWithSharedVariableReadByUnmarshaler(t *testing.T) {
 	}
 }
 
+func TestUnmarshalMapWithKeyFoundThroughSharedSection(t *testing.T) {
+	type database struct {
+		Host     string         `json:"host"`
+		Timeout  int            `json:"timeout"`
+		Defaults sharedDefaults `json:"defaults"`
+	}
+	// SHARED_DEFAULT_TIMEOUT is the section sharedDefaults reads for every key, and the timeout of the key "default".
+	// The other key only reads it through its Unmarshaler, so whether the key "default" is decoded
+	// mustn't depend on whether the name of the other key sorts before or after it.
+	for _, other := range []string{"A", "X"} {
+		t.Run(other, func(t *testing.T) {
+			t.Setenv("SHARED_DEFAULT_TIMEOUT", "30")
+			t.Setenv("SHARED_"+other+"_HOST", "h")
+			unmarshalerLamenv = New()
+			c := map[string]database{}
+			if assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, []string{"SHARED"})) {
+				assert.Equal(t, map[string]database{
+					"default":              {Timeout: 30, Defaults: sharedDefaults{Timeout: 30}},
+					strings.ToLower(other): {Host: "h", Defaults: sharedDefaults{Timeout: 30}},
+				}, c)
+			}
+		})
+	}
+}
+
+// fallbackURL implements Unmarshaler by decoding, with unmarshalerLamenv, the URL of the section its variable names.
+type fallbackURL string
+
+func (f *fallbackURL) UnmarshalEnv(parts []string) error {
+	section, ok := os.LookupEnv(buildEnvVariable(parts))
+	if !ok {
+		return nil
+	}
+	var s struct {
+		URL string `json:"url"`
+	}
+	err := unmarshalerLamenv.Unmarshal(&s, strings.Split(section, "_"))
+	*f = fallbackURL(s.URL)
+	return err
+}
+
+func TestUnmarshalMapWithKeyReadByAnotherKeyThroughTheSameLamenv(t *testing.T) {
+	type service struct {
+		URL      string      `json:"url"`
+		Fallback fallbackURL `json:"fallback"`
+	}
+	// The key "primary" falls back on the other key. Whether that key sorts before or after "primary",
+	// its variable is its own: the key "primary" only reads it through its Unmarshaler.
+	for _, other := range []string{"BACKUP", "SECONDARY"} {
+		t.Run(other, func(t *testing.T) {
+			t.Setenv("FBK_PRIMARY_URL", "one")
+			t.Setenv("FBK_PRIMARY_FALLBACK", "FBK_"+other)
+			t.Setenv("FBK_"+other+"_URL", "two")
+			unmarshalerLamenv = New()
+			m := map[string]service{}
+			if assert.NoError(t, unmarshalerLamenv.Unmarshal(&m, []string{"FBK"})) {
+				assert.Equal(t, map[string]service{
+					"primary":              {URL: "one", Fallback: "two"},
+					strings.ToLower(other): {URL: "two"},
+				}, m)
+			}
+		})
+	}
+}
+
+// sharedLimits implements Unmarshaler by reading a section shared by every key, SHARED_DEFAULT, with the same Lamenv.
+type sharedLimits struct {
+	MaxConn int
+}
+
+func (s *sharedLimits) UnmarshalEnv(_ []string) error {
+	var section struct {
+		MaxConn int `json:"max_conn"`
+	}
+	err := unmarshalerLamenv.Unmarshal(&section, []string{"SHARED", "DEFAULT"})
+	s.MaxConn = section.MaxConn
+	return err
+}
+
+func TestUnmarshalMapWithAmbiguousSharedVariableReadByUnmarshaler(t *testing.T) {
+	// SHARED_DEFAULT_MAX_CONN can be the field MaxConn of the key "default", or the field Conn of the key "default_max".
+	// The key "a" reads it through its Unmarshaler, with the same Lamenv, so it doesn't fail,
+	// even if it isn't a variable of the key "a".
+	type pool struct {
+		Host    string       `json:"host"`
+		Conn    int          `json:"conn"`
+		MaxConn int          `json:"max_conn"`
+		Limits  sharedLimits `json:"limits"`
+	}
+	t.Setenv("SHARED_DEFAULT_MAX_CONN", "10")
+	t.Setenv("SHARED_A_HOST", "h")
+	unmarshalerLamenv = New()
+	c := map[string]pool{}
+	if assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, []string{"SHARED"})) {
+		assert.Equal(t, map[string]pool{"a": {Host: "h", Limits: sharedLimits{MaxConn: 10}}}, c)
+	}
+}
+
 func TestUnmarshalEveryNativeKind(t *testing.T) {
 	// Each kind the method decodeNative decodes reads its variable.
 	type natives struct {
