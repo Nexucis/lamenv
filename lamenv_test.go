@@ -1190,6 +1190,15 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		Y int     `json:"y"`
 		X int     `json:"x"`
 	}
+	// DET_K_L_1_X can be the field X of the key "k_l_1", or the field X of the element L[1] of the key "k".
+	// It doesn't fit the field L1, which only has the field Z.
+	type withSliceAndField struct {
+		X  int     `json:"x"`
+		L  []inner `json:"l"`
+		L1 struct {
+			Z int `json:"z"`
+		} `json:"l_1"`
+	}
 	type withNestedMap struct {
 		B struct {
 			M struct {
@@ -1474,6 +1483,17 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				"k":     {Y: 1},
 				"k_l_1": {Y: 5, X: 11},
 			},
+		},
+		{
+			title:  "read by a key through an element after the first",
+			config: func() interface{} { return &map[string]withSliceAndField{} },
+			env: map[string]string{
+				"DET_K_L_0_Y": "2",
+				// The key "k" reads it as the field X of the element L[1],
+				// so the key "k_l_1", only found through it, is skipped.
+				"DET_K_L_1_X": "3",
+			},
+			result: &map[string]withSliceAndField{"k": {L: []inner{{Y: 2}, {X: 3}}}},
 		},
 		{
 			title:  "not read by a field that isn't decoded",
@@ -1901,6 +1921,36 @@ func TestUnmarshalMapWithAmbiguousSharedVariableReadByUnmarshaler(t *testing.T) 
 	c := map[string]pool{}
 	if assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, []string{"SHARED"})) {
 		assert.Equal(t, map[string]pool{"a": {Host: "h", Limits: sharedLimits{MaxConn: 10}}}, c)
+	}
+}
+
+func TestUnmarshalMapDropsTheVariablesReadByItsKeys(t *testing.T) {
+	type inner struct {
+		B int `json:"b"`
+	}
+	type value struct {
+		A int              `json:"a"`
+		N map[string]inner `json:"n"`
+	}
+	t.Setenv("DROP_M_K_A", "1")
+	t.Setenv("DROP_M_K_N_J_B", "2")
+	// the key "l" is decoded after the key "k" and its inner key "j": what it reads is only recorded for it.
+	t.Setenv("DROP_M_L_A", "3")
+	var c struct {
+		M map[string]value `json:"m"`
+	}
+	l := New()
+	if !assert.NoError(t, l.Unmarshal(&c, []string{"DROP"})) {
+		return
+	}
+	assert.Equal(t, map[string]value{
+		"k": {A: 1, N: map[string]inner{"j": {B: 2}}},
+		"l": {A: 3, N: map[string]inner{}},
+	}, c.M)
+	// A Lamenv kept to decode again doesn't keep the variables read by the keys of the maps decoded before.
+	assert.NotZero(t, cap(l.keyReads))
+	for depth, reads := range l.keyReads[:cap(l.keyReads)] {
+		assert.Nil(t, reads, "variables read by a key at the depth %d", depth)
 	}
 }
 

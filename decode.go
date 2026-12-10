@@ -359,7 +359,12 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 func (l *Lamenv) decodeMapValue(value reflect.Value, parts []string) ([]string, error) {
 	depth := len(l.keyReads)
 	l.keyReads = append(l.keyReads, nil)
-	defer func() { l.keyReads = l.keyReads[:depth] }()
+	defer func() {
+		// Truncating the slice leaves the list in its backing array, so it's set to nil first:
+		// a Lamenv kept to decode again doesn't keep it. The return statement has already read it.
+		l.keyReads[depth] = nil
+		l.keyReads = l.keyReads[:depth]
+	}()
 	err := l.decode(value, parts)
 	return l.keyReads[depth], err
 }
