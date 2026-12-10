@@ -615,6 +615,18 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 			result: "",
 		},
 		{
+			title:  "index written with a plus sign",
+			config: slice{},
+			part:   "K_L_+1_X",
+			result: "",
+		},
+		{
+			title:  "zero written with a minus sign",
+			config: slice{},
+			part:   "K_L_-0_X",
+			result: "",
+		},
+		{
 			title:  "index other than 0 followed by a field of the value",
 			config: sliceAndField{},
 			// it can be the field X of the key "K_L_1", or the field X of the second element of L for the key "K".

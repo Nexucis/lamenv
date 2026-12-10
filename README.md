@@ -47,6 +47,10 @@ MY_PREFIX_TEST_0="first value"
 MY_PREFIX_TEST_1="another value"
 ```
 
+The indexes start at 0 and follow each other, written like Go writes an integer: no sign and no leading zero.
+The decoding stops at the first missing index: with only `MY_PREFIX_TEST_0` and `MY_PREFIX_TEST_2`, the slice only holds
+the first value.
+
 This logic is used as well for an array of struct
 
 ```golang
