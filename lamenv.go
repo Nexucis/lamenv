@@ -1,10 +1,9 @@
-// Package lamenv is proposing a way to support the environment variable for Golang
+// Package lamenv is proposing a way to support the environment variable for Golang.
 // Using this package, you can encode or decode the environment variable with a proper Golang structure.
 //
 // Source code and other details for the project are available at GitHub:
 //
-//   https://github.com/Nexucis/lamenv
-//
+//	https://github.com/Nexucis/lamenv
 package lamenv
 
 import (
@@ -18,7 +17,7 @@ var defaultTagSupported = []string{
 }
 
 // The Unmarshaler interface may be implemented by types to customize their
-// behavior when being unmarshaled from a series of environment varialb.
+// behavior when being unmarshaled from a series of environment variables.
 //
 // parts is the list of prefix that would composed the final environment variables.
 // The method can keep parts: it gets a copy.
@@ -158,21 +157,22 @@ func (e *InvalidUnmarshalError) Error() string {
 // like with encoding/json. That call goes on with the environment variables not read yet.
 //
 // Example of how to use it with the following environment variables available:
-//    MY_PREFIX_A = 1
-//    MY_PREFIX_B = 2
 //
-//    type T struct {
-//    	F int `json:"a,omitempty"`
-//    	B int
-//    }
-//    var t T
-//    lamenv.Unmarshal(&t, []string{"MY_PREFIX"})
+//	MY_PREFIX_A = 1
+//	MY_PREFIX_B = 2
+//
+//	type T struct {
+//		F int `json:"a,omitempty"`
+//		B int
+//	}
+//	var t T
+//	lamenv.Unmarshal(&t, []string{"MY_PREFIX"})
 func Unmarshal(object interface{}, parts []string) error {
 	return New().Unmarshal(object, parts)
 }
 
-// Marshal serializes the value provided into a series of environment variable.
-// The series of environment variable generated will reflect the structure of the value itself
+// Marshal serializes the value provided into a series of environment variables.
+// The series of environment variables generated will reflect the structure of the value itself.
 // Maps and pointers (to struct, string, int, etc) are accepted as the object parameter.
 // A nil object or a nil pointer writes nothing.
 // A float is written with the fewest digits that read back as the same value of its type (float32 or float64).
@@ -182,16 +182,21 @@ func Unmarshal(object interface{}, parts []string) error {
 // Nothing is written for the kinds Unmarshal doesn't read: a complex, a chan, a func, an interface, a uintptr,
 // an unsafe pointer, or a pointer to a pointer. Marshal returns no error for them.
 //
+// Marshal sets the variables in the environment of the current process, with os.Setenv, until they are unset.
+// The processes started afterwards inherit them, unless they are given another environment.
+// On Linux, other processes of the same user can read them in the /proc/<pid>/environ of these processes.
+// The file of the current process only shows the environment it started with.
+// Keep it in mind before marshaling a password.
+//
 // Struct fields are only marshalled if they are exported (have an upper case
 // first letter), and are marshalled using the field name uppercased as the
 // default key. Custom keys may be defined via the "json", "yaml" or "mapstructure" (by default) name in the field
 // tag: the content preceding the first comma is used as the key, and the
 // following comma-separated options are used to tweak the marshalling process.
 //
-//
 // The field tag format accepted is:
 //
-//     `(...) json|yaml|mapstructure:"[<key>][,<flag1>[,<flag2>]]" (...)`
+//	`(...) json|yaml|mapstructure:"[<key>][,<flag1>[,<flag2>]]" (...)`
 //
 // The key is optional and defaults to the name of the field.
 // The spaces around an option are ignored.
@@ -202,29 +207,29 @@ func Unmarshal(object interface{}, parts []string) error {
 //
 // The following flags are currently supported:
 //
-//     omitempty              Only include the field if it's not set to the zero
-//                            value for the type or to empty slices or maps.
-//                            A nil pointer, or an interface holding one, is omitted.
-//                            Otherwise, when the type of the field, or a pointer to
-//                            it, has a method IsZero, the field is omitted if IsZero
-//                            returns true and kept otherwise, like a time.Time.
-//                            An IsZero promoted from an embedded field decides for
-//                            the whole struct, as with encoding/json's omitzero and
-//                            yaml.v3.
-//                            A struct or an array written with MarshalEnv or
-//                            MarshalText, like a netip.Addr, is omitted if it's the
-//                            zero value, its unexported fields included. Another
-//                            struct is omitted if all its exported fields are zero,
-//                            and another array if all its elements are zero.
-//                            If IsZero panics, like when it's promoted through an
-//                            embedded nil pointer, the field is checked as if it had
-//                            no IsZero, except that a struct or an array written with
-//                            MarshalEnv or MarshalText is then checked like another
-//                            struct or array.
+//	omitempty              Only include the field if it's not set to the zero
+//	                       value for the type or to empty slices or maps.
+//	                       A nil pointer, or an interface holding one, is omitted.
+//	                       Otherwise, when the type of the field, or a pointer to
+//	                       it, has a method IsZero, the field is omitted if IsZero
+//	                       returns true and kept otherwise, like a time.Time.
+//	                       An IsZero promoted from an embedded field decides for
+//	                       the whole struct, as with encoding/json's omitzero and
+//	                       yaml.v3.
+//	                       A struct or an array written with MarshalEnv or
+//	                       MarshalText, like a netip.Addr, is omitted if it's the
+//	                       zero value, its unexported fields included. Another
+//	                       struct is omitted if all its exported fields are zero,
+//	                       and another array if all its elements are zero.
+//	                       If IsZero panics, like when it's promoted through an
+//	                       embedded nil pointer, the field is checked as if it had
+//	                       no IsZero, except that a struct or an array written with
+//	                       MarshalEnv or MarshalText is then checked like another
+//	                       struct or array.
 //
-//     inline or squash       Inline the field, which must be a struct,
-//                            causing all of its fields or keys to be processed as if
-//                            they were part of the outer struct.
+//	inline or squash       Inline the field, which must be a struct,
+//	                       causing all of its fields or keys to be processed as if
+//	                       they were part of the outer struct.
 //
 // In addition, if the key is "-", the field is ignored.
 //
@@ -359,6 +364,8 @@ func environ() map[string]bool {
 }
 
 // Marshal writes the object as environment variables. A nil object or a nil pointer writes nothing.
+// It works like the function Marshal, with the tags supported by l:
+// see [Marshal] for what is written and who can read the variables.
 func (l *Lamenv) Marshal(object interface{}, parts []string) error {
 	if object == nil {
 		return nil
