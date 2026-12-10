@@ -9,6 +9,7 @@ package lamenv
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -254,9 +255,7 @@ type Lamenv struct {
 // The struct can then be fine tuned using the appropriate exported method.
 func New() *Lamenv {
 	return &Lamenv{
-		tagSupports: []string{
-			"yaml", "json", "mapstructure",
-		},
+		tagSupports: slices.Clone(defaultTagSupported),
 	}
 }
 
@@ -307,11 +306,11 @@ type unmarshalCall struct {
 func environ() map[string]bool {
 	env := make(map[string]bool)
 	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
 			continue
 		}
-		env[envSplit[0]] = true
+		env[key] = true
 	}
 	return env
 }
@@ -413,11 +412,11 @@ func buildEnvVariable(parts []string) string {
 func containsPrefix(parts []string) bool {
 	prefix := buildEnvVariable(parts) + "_"
 	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
 			continue
 		}
-		if strings.HasPrefix(envSplit[0], prefix) {
+		if strings.HasPrefix(key, prefix) {
 			return true
 		}
 	}

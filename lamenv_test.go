@@ -174,15 +174,12 @@ func TestUnmarshalWithOverriding(t *testing.T) {
 	for _, test := range testSuite {
 		t.Run(test.title, func(t *testing.T) {
 			for k, v := range test.env {
-				_ = os.Setenv(k, v)
+				t.Setenv(k, v)
 			}
 			c := &finalStruct{}
 			assert.NoError(t, json.Unmarshal([]byte(test.jason), c))
 			assert.NoError(t, Unmarshal(c, []string{}))
 			assert.Equal(t, test.result, *c)
-			for k := range test.env {
-				_ = os.Unsetenv(k)
-			}
 		})
 	}
 
