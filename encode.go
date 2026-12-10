@@ -3,6 +3,7 @@ package lamenv
 import (
 	"encoding"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"strconv"
@@ -190,7 +191,21 @@ func nativeToString(value reflect.Value) string {
 		return fmt.Sprintf("%d", value.Uint())
 	case reflect.Float32,
 		reflect.Float64:
-		return fmt.Sprintf("%f", value.Float())
+		return formatFloat(value.Float(), value.Type().Bits())
 	}
 	return ""
+}
+
+// formatFloat writes f with the shortest text that reads back as the same value in a float of the given size.
+// Like encoding/json, it uses the exponent for the values below 1e-6 or from 1e21, but it keeps two digits
+// in the exponent.
+func formatFloat(f float64, bits int) string {
+	format := byte('f')
+	abs := math.Abs(f)
+	if abs != 0 {
+		if bits == 64 && (abs < 1e-6 || abs >= 1e21) || bits == 32 && (float32(abs) < 1e-6 || float32(abs) >= 1e21) {
+			format = 'e'
+		}
+	}
+	return strconv.FormatFloat(f, format, -1, bits)
 }

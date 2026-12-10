@@ -164,6 +164,7 @@ func Unmarshal(object interface{}, parts []string) error {
 // The series of environment variable generated will reflect the structure of the value itself
 // Maps and pointers (to struct, string, int, etc) are accepted as the object parameter.
 // A nil object or a nil pointer writes nothing.
+// A float is written with the shortest text that reads back as the same value, like 0.5, 1000000 or 1e-07.
 //
 // Struct fields are only marshalled if they are exported (have an upper case
 // first letter), and are marshalled using the field name uppercased as the
