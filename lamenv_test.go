@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"reflect"
 	"strconv"
@@ -5350,5 +5351,258 @@ func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
 	for _, name := range names {
 		_, exist := os.LookupEnv(name)
 		assert.False(t, exist, name)
+	}
+}
+
+// marshaledEnv marshals object with the given prefix, and returns the environment variables it sets.
+// The variables starting with the prefix are unset before, and restored after the test.
+func marshaledEnv(t *testing.T, object interface{}, prefix string) map[string]string {
+	t.Helper()
+	withPrefix := func() map[string]string {
+		env := map[string]string{}
+		for _, variable := range os.Environ() {
+			name, value, _ := strings.Cut(variable, "=")
+			if strings.HasPrefix(name, prefix+"_") {
+				env[name] = value
+			}
+		}
+		return env
+	}
+	for name := range withPrefix() {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	t.Cleanup(func() {
+		for name := range withPrefix() {
+			assert.NoError(t, os.Unsetenv(name))
+		}
+	})
+	var err error
+	require.NotPanics(t, func() { err = Marshal(object, []string{prefix}) })
+	require.NoError(t, err)
+	return withPrefix()
+}
+
+// omitField holds a field with the option omitempty, written as <prefix>_F.
+type omitField[T interface{}] struct {
+	F T `json:"f,omitempty"`
+}
+
+// level is set at 0: its method IsZero reports only a negative Value as unset.
+type level struct {
+	Value int `json:"value"`
+}
+
+func (l level) IsZero() bool {
+	return l.Value < 0
+}
+
+// levelByPointer is a level whose method IsZero has a pointer receiver.
+type levelByPointer struct {
+	Value int `json:"value"`
+}
+
+func (l *levelByPointer) IsZero() bool {
+	return l.Value < 0
+}
+
+// alwaysSet is never zero for its method IsZero, which has a pointer receiver, even through a nil pointer.
+type alwaysSet struct{}
+
+func (*alwaysSet) IsZero() bool {
+	return false
+}
+
+// TLSConfig is unset without a certificate.
+type TLSConfig struct {
+	Cert string `json:"cert"`
+}
+
+func (c TLSConfig) IsZero() bool {
+	return c.Cert == ""
+}
+
+// tlsServer gets the method IsZero of its embedded TLSConfig, which ignores the port.
+type tlsServer struct {
+	TLSConfig `json:",inline"`
+	Port      int `json:"port"`
+}
+
+// stamp gets the methods IsZero and MarshalText of time.Time through its embedded pointer,
+// so they panic when the pointer is nil.
+type stamp struct {
+	*time.Time
+}
+
+// taggedStamp is a stamp with an unexported field, so it isn't the zero value when only that field is set.
+type taggedStamp struct {
+	*time.Time
+	note string
+}
+
+// zeroChecker declares IsZero, so a struct embedding it gets that method.
+type zeroChecker interface {
+	IsZero() bool
+}
+
+// namedChecker gets the method IsZero of its embedded zeroChecker, which panics when the interface is nil.
+type namedChecker struct {
+	zeroChecker
+	Name string `json:"name"`
+}
+
+// textVersion has only unexported fields, which its method MarshalText writes, like 1.2.
+type textVersion struct {
+	major, minor int
+}
+
+func (v *textVersion) MarshalText() ([]byte, error) {
+	return []byte(fmt.Sprintf("%d.%d", v.major, v.minor)), nil
+}
+
+// envVersion has only unexported fields, which its method MarshalEnv writes, like 1.2.
+type envVersion struct {
+	major, minor int
+}
+
+func (v envVersion) MarshalEnv(parts []string) error {
+	return os.Setenv(strings.ToUpper(strings.Join(parts, "_")), fmt.Sprintf("%d.%d", v.major, v.minor))
+}
+
+func TestMarshalOmitemptyWithIsZero(t *testing.T) {
+	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	addr := netip.MustParseAddr("10.0.0.1")
+	type timeHolder struct {
+		T time.Time `json:"t"`
+	}
+	type interfaceHolder struct {
+		I interface{} `json:"i"`
+		N int         `json:"n"`
+	}
+	type pointerHolder struct {
+		P *alwaysSet `json:"p"`
+		N int        `json:"n"`
+	}
+	type stampHolder struct {
+		S stamp `json:"s"`
+	}
+	for _, tc := range []struct {
+		name     string
+		input    interface{}
+		expected map[string]string
+	}{
+		{name: "time set", input: omitField[time.Time]{F: at}, expected: map[string]string{"OMIT_F": "2024-01-02T03:04:05Z"}},
+		{name: "zero time", input: omitField[time.Time]{}, expected: map[string]string{}},
+		{
+			name:     "zero time in another location",
+			input:    omitField[time.Time]{F: time.Time{}.In(time.FixedZone("UTC+1", 3600))},
+			expected: map[string]string{},
+		},
+		{name: "nil pointer", input: omitField[*time.Time]{}, expected: map[string]string{}},
+		{name: "pointer to a time set", input: omitField[*time.Time]{F: &at}, expected: map[string]string{"OMIT_F": "2024-01-02T03:04:05Z"}},
+		{name: "pointer to a zero time", input: omitField[*time.Time]{F: &time.Time{}}, expected: map[string]string{}},
+		{
+			name:     "struct holding a time set",
+			input:    omitField[timeHolder]{F: timeHolder{T: at}},
+			expected: map[string]string{"OMIT_F_T": "2024-01-02T03:04:05Z"},
+		},
+		{name: "struct holding a zero time", input: omitField[timeHolder]{}, expected: map[string]string{}},
+		{name: "struct holding a nil interface", input: omitField[interfaceHolder]{}, expected: map[string]string{}},
+		{
+			name:     "struct holding an interface holding a nil pointer to a time",
+			input:    omitField[interfaceHolder]{F: interfaceHolder{I: (*time.Time)(nil)}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "struct holding an interface holding a nil pointer to an int",
+			input:    omitField[interfaceHolder]{F: interfaceHolder{I: (*int)(nil)}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "struct holding a nil pointer whose IsZero returns false",
+			input:    omitField[pointerHolder]{},
+			expected: map[string]string{},
+		},
+		{
+			name:     "struct holding an interface holding a nil pointer whose IsZero returns false",
+			input:    omitField[interfaceHolder]{F: interfaceHolder{I: (*alwaysSet)(nil)}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "struct holding an interface holding a value",
+			input:    omitField[interfaceHolder]{F: interfaceHolder{I: 0}},
+			expected: map[string]string{"OMIT_F_N": "0"},
+		},
+		{name: "IsZero false with zero fields", input: omitField[level]{}, expected: map[string]string{"OMIT_F_VALUE": "0"}},
+		{name: "IsZero true with a field set", input: omitField[level]{F: level{Value: -1}}, expected: map[string]string{}},
+		{
+			name:     "IsZero with a pointer receiver false",
+			input:    omitField[levelByPointer]{},
+			expected: map[string]string{"OMIT_F_VALUE": "0"},
+		},
+		{
+			name:     "IsZero with a pointer receiver true",
+			input:    omitField[levelByPointer]{F: levelByPointer{Value: -1}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "IsZero with a pointer receiver false, object passed by pointer",
+			input:    &omitField[levelByPointer]{},
+			expected: map[string]string{"OMIT_F_VALUE": "0"},
+		},
+		{
+			name:     "IsZero with a pointer receiver true, object passed by pointer",
+			input:    &omitField[levelByPointer]{F: levelByPointer{Value: -1}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "IsZero promoted from an embedded field true, another field set",
+			input:    omitField[tlsServer]{F: tlsServer{Port: 8080}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "IsZero promoted from an embedded field false",
+			input:    omitField[tlsServer]{F: tlsServer{TLSConfig: TLSConfig{Cert: "c"}, Port: 8080}},
+			expected: map[string]string{"OMIT_F_CERT": "c", "OMIT_F_PORT": "8080"},
+		},
+		{name: "embedded nil pointer to a time", input: omitField[stamp]{}, expected: map[string]string{}},
+		{
+			name:     "embedded pointer to a time set",
+			input:    omitField[stamp]{F: stamp{Time: &at}},
+			expected: map[string]string{"OMIT_F": "2024-01-02T03:04:05Z"},
+		},
+		{
+			name:     "embedded nil pointer to a time, in a struct",
+			input:    omitField[stampHolder]{},
+			expected: map[string]string{},
+		},
+		{
+			name:     "embedded nil pointer to a time, an unexported field set",
+			input:    omitField[taggedStamp]{F: taggedStamp{note: "x"}},
+			expected: map[string]string{},
+		},
+		{
+			name:     "embedded nil interface declaring IsZero, another field set",
+			input:    omitField[namedChecker]{F: namedChecker{Name: "x"}},
+			expected: map[string]string{"OMIT_F_NAME": "x"},
+		},
+		{name: "netip.Addr set", input: omitField[netip.Addr]{F: addr}, expected: map[string]string{"OMIT_F": "10.0.0.1"}},
+		{name: "zero netip.Addr", input: omitField[netip.Addr]{}, expected: map[string]string{}},
+		{
+			name:     "MarshalText with unexported fields set",
+			input:    omitField[textVersion]{F: textVersion{major: 1, minor: 2}},
+			expected: map[string]string{"OMIT_F": "1.2"},
+		},
+		{name: "zero MarshalText with unexported fields", input: omitField[textVersion]{}, expected: map[string]string{}},
+		{
+			name:     "MarshalEnv with unexported fields set",
+			input:    omitField[envVersion]{F: envVersion{major: 1, minor: 2}},
+			expected: map[string]string{"OMIT_F": "1.2"},
+		},
+		{name: "zero MarshalEnv with unexported fields", input: omitField[envVersion]{}, expected: map[string]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, marshaledEnv(t, tc.input, "OMIT"))
+		})
 	}
 }
