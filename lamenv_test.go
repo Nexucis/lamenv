@@ -3,7 +3,9 @@ package lamenv
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1351,6 +1353,299 @@ func TestUnmarshal(t *testing.T) {
 			for k := range test.env {
 				_ = os.Unsetenv(k)
 			}
+		})
+	}
+}
+
+func TestUnmarshalNumberRange(t *testing.T) {
+	type limits struct {
+		I   int
+		I8  int8
+		I16 int16
+		I32 int32
+		I64 int64
+		U   uint
+		U8  uint8
+		U16 uint16
+		U32 uint32
+		U64 uint64
+		F32 float32
+		F64 float64
+	}
+	testSuites := []struct {
+		title  string
+		config interface{}
+		env    map[string]string
+		result interface{}
+		err    error
+	}{
+		{
+			title:  "lower limits of each type",
+			config: &limits{},
+			env: map[string]string{
+				"NUM_I":   strconv.Itoa(math.MinInt),
+				"NUM_I8":  "-128",
+				"NUM_I16": "-32768",
+				"NUM_I32": "-2147483648",
+				"NUM_I64": "-9223372036854775808",
+				"NUM_U":   "0",
+				"NUM_U8":  "0",
+				"NUM_U16": "0",
+				"NUM_U32": "0",
+				"NUM_U64": "0",
+				"NUM_F32": "-3.4028235e38",
+				"NUM_F64": "-1.7976931348623157e308",
+			},
+			result: &limits{
+				I:   math.MinInt,
+				I8:  math.MinInt8,
+				I16: math.MinInt16,
+				I32: math.MinInt32,
+				I64: math.MinInt64,
+				U:   0,
+				U8:  0,
+				U16: 0,
+				U32: 0,
+				U64: 0,
+				F32: -math.MaxFloat32,
+				F64: -math.MaxFloat64,
+			},
+		},
+		{
+			title:  "upper limits of each type",
+			config: &limits{},
+			env: map[string]string{
+				"NUM_I":   strconv.Itoa(math.MaxInt),
+				"NUM_I8":  "127",
+				"NUM_I16": "32767",
+				"NUM_I32": "2147483647",
+				"NUM_I64": "9223372036854775807",
+				"NUM_U":   strconv.FormatUint(math.MaxUint, 10),
+				"NUM_U8":  "255",
+				"NUM_U16": "65535",
+				"NUM_U32": "4294967295",
+				"NUM_U64": "18446744073709551615",
+				"NUM_F32": "3.4028235e38",
+				"NUM_F64": "1.7976931348623157e308",
+			},
+			result: &limits{
+				I:   math.MaxInt,
+				I8:  math.MaxInt8,
+				I16: math.MaxInt16,
+				I32: math.MaxInt32,
+				I64: math.MaxInt64,
+				U:   math.MaxUint,
+				U8:  math.MaxUint8,
+				U16: math.MaxUint16,
+				U32: math.MaxUint32,
+				U64: math.MaxUint64,
+				F32: math.MaxFloat32,
+				F64: math.MaxFloat64,
+			},
+		},
+		{
+			title:  "int8 too big",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "128"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int8 too small",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "-129"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int16 too big",
+			config: &struct{ A int16 }{},
+			env:    map[string]string{"NUM_A": "32768"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int16 too small",
+			config: &struct{ A int16 }{},
+			env:    map[string]string{"NUM_A": "-32769"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int32 too big",
+			config: &struct{ A int32 }{},
+			env:    map[string]string{"NUM_A": "2147483648"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int32 too small",
+			config: &struct{ A int32 }{},
+			env:    map[string]string{"NUM_A": "-2147483649"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 too big",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "256"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 negative",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "-1"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint64 negative beyond the range of an int64",
+			config: &struct{ A uint64 }{},
+			env:    map[string]string{"NUM_A": "-99999999999999999999"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 negative with spaces around it",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": " -1 "},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint8 negative zero",
+			config: &struct{ A uint8 }{},
+			// -0 is not a negative number, but like strconv.ParseUint, a number without a sign is expected.
+			env: map[string]string{"NUM_A": "-0"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "uint8 not a number",
+			config: &struct{ A uint8 }{},
+			env:    map[string]string{"NUM_A": "-a"},
+			err:    strconv.ErrSyntax,
+		},
+		{
+			title:  "uint8 negative hexadecimal",
+			config: &struct{ A uint8 }{},
+			// like for a signed field, only a decimal number is a number.
+			env: map[string]string{"NUM_A": "-0x1"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "uint64 negative, not a number, starting with digits beyond the range of a uint64",
+			config: &struct{ A uint64 }{},
+			// strconv.ParseInt returns a range error for it: it reads the digits as a uint64, and stops at the one
+			// overflowing it, before reading the x. isNegativeInteger looks at the whole value, so the x makes it a syntax error.
+			env: map[string]string{"NUM_A": "-99999999999999999999x"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "int8 not a number starting with too many digits",
+			config: &struct{ A int8 }{},
+			// its digits alone are out of the range of an int8, but the value isn't a number.
+			env: map[string]string{"NUM_A": "300ms"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "int8 not a number starting with digits beyond the range of a uint64",
+			config: &struct{ A int8 }{},
+			// strconv.ParseInt reads the digits as a uint64, and stops at the one overflowing it, before reading the x.
+			env: map[string]string{"NUM_A": "99999999999999999999x"},
+			err: strconv.ErrRange,
+		},
+		{
+			title:  "int8 not a number starting with digits beyond the range of an int64 only",
+			config: &struct{ A int8 }{},
+			// its digits fit in a uint64, so strconv.ParseInt reads them all, then the x.
+			env: map[string]string{"NUM_A": "9223372036854775808x"},
+			err: strconv.ErrSyntax,
+		},
+		{
+			title:  "int8 negative, not a number, starting with too many digits",
+			config: &struct{ A int8 }{},
+			env:    map[string]string{"NUM_A": "-256x"},
+			err:    strconv.ErrSyntax,
+		},
+		{
+			title:  "uint16 not a number starting with too many digits",
+			config: &struct{ A uint16 }{},
+			env:    map[string]string{"NUM_A": "70000 # max"},
+			err:    strconv.ErrSyntax,
+		},
+		{
+			title:  "uint16 too big",
+			config: &struct{ A uint16 }{},
+			env:    map[string]string{"NUM_A": "65536"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint32 too big",
+			config: &struct{ A uint32 }{},
+			env:    map[string]string{"NUM_A": "4294967296"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int64 too big",
+			config: &struct{ A int64 }{},
+			env:    map[string]string{"NUM_A": "9223372036854775808"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "int64 too small",
+			config: &struct{ A int64 }{},
+			env:    map[string]string{"NUM_A": "-9223372036854775809"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "uint64 too big",
+			config: &struct{ A uint64 }{},
+			env:    map[string]string{"NUM_A": "18446744073709551616"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float64 too big",
+			config: &struct{ A float64 }{},
+			env:    map[string]string{"NUM_A": "1e309"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too big",
+			config: &struct{ A float32 }{},
+			env:    map[string]string{"NUM_A": "1e40"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too small",
+			config: &struct{ A float32 }{},
+			env:    map[string]string{"NUM_A": "-1e40"},
+			err:    strconv.ErrRange,
+		},
+		{
+			title:  "float32 too close to zero",
+			config: &struct{ A float32 }{A: 1},
+			// like strconv.ParseFloat, a number too close to zero is rounded to zero without an error.
+			env:    map[string]string{"NUM_A": "1e-50"},
+			result: &struct{ A float32 }{A: 0},
+		},
+		{
+			title: "numbers with spaces around them",
+			config: &struct {
+				A int8
+				B float32
+				C uint8
+			}{},
+			env: map[string]string{"NUM_A": " -5 ", "NUM_B": " 1.5 ", "NUM_C": "\t5\n"},
+			result: &struct {
+				A int8
+				B float32
+				C uint8
+			}{A: -5, B: 1.5, C: 5},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for k, v := range test.env {
+				t.Setenv(k, v)
+			}
+			err := Unmarshal(test.config, []string{"NUM"})
+			if test.err != nil {
+				assert.ErrorIs(t, err, test.err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, test.result, test.config)
 		})
 	}
 }
