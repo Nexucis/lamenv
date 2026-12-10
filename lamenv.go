@@ -23,6 +23,13 @@ var defaultTagSupported = []string{
 // parts is the list of prefix that would composed the final environment variables.
 // Note: for the moment, customize the way to decode a type may not work when using a map.
 // The main reason is because the system is then not able to determinate which key it has to use when unmarshalling a map.
+//
+// For an element of a slice, or a field with the omitempty option that isn't inline (or squash),
+// UnmarshalEnv is only called when an environment variable is named after the parts,
+// or starts with them followed by an underscore. A variable only adding letters to their name,
+// like APP_PASSWORDFILE for the parts APP and PASSWORD, isn't enough.
+// In the other cases, like a field without the omitempty option, it's called whenever the decoding reaches the value.
+// For example, when no variable is found for a struct with the omitempty option, its fields aren't decoded.
 type Unmarshaler interface {
 	UnmarshalEnv(parts []string) error
 }
@@ -51,6 +58,16 @@ type Marshaler interface {
 // uppercased as the default key. Custom keys can be defined via the
 // "json", "yaml" and "mapstructure" name in the field tag.
 // If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
+// A field with the omitempty option is only decoded, and so a pointer only initialized,
+// when an environment variable can be decoded into it: a variable named after a string, a bool,
+// an integer (except a uintptr) or a float (or a value implementing encoding.TextUnmarshaler),
+// a variable of the first element of a slice (like APP_HOSTS_0, or APP_HOSTS_0_NAME for a slice of struct),
+// a variable starting with the name of a struct or a map followed by an underscore,
+// or any of them for a value implementing Unmarshaler. The inline (or squash) fields of a struct
+// are decoded with the name of the struct, so the variables they read count for the struct too.
+// As the variable of another field can start with the name of a struct or a map,
+// like APP_PROXY_MODE for the field proxy, such a field can be initialized with nothing in it.
+// The omitempty option doesn't apply to an inline (or squash) field, which is always decoded.
 //
 // Note: When using a map, it's possible for the Unmarshal method to fail because it's finding multiple way to unmarshal
 // the same environment variable for different field in the struct (that could be at different depth).
@@ -164,18 +181,13 @@ func (l *Lamenv) lookupTag(tag reflect.StructTag) ([]string, bool) {
 	return lookupTag(tag, l.tagSupports)
 }
 
+// contains returns true if at least one environment variable is named after the parts,
+// or starts with the parts followed by an underscore.
 func contains(parts []string) bool {
-	variable := buildEnvVariable(parts)
-	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
-			continue
-		}
-		if strings.Contains(envSplit[0], variable) {
-			return true
-		}
+	if _, _, exist := lookupEnv(parts); exist {
+		return true
 	}
-	return false
+	return containsPrefix(parts)
 }
 
 // lookupEnv is returning:
@@ -209,6 +221,21 @@ func buildEnvVariable(parts []string) string {
 func containStr(series []string, s string) bool {
 	for _, str := range series {
 		if str == s {
+			return true
+		}
+	}
+	return false
+}
+
+// containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
+func containsPrefix(parts []string) bool {
+	prefix := buildEnvVariable(parts) + "_"
+	for _, e := range os.Environ() {
+		envSplit := strings.SplitN(e, "=", 2)
+		if len(envSplit) != 2 {
+			continue
+		}
+		if strings.HasPrefix(envSplit[0], prefix) {
 			return true
 		}
 	}

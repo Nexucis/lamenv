@@ -217,16 +217,9 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 				}
 				continue
 			}
-			if containStr(tags, omitempty) {
-				// Here we only have to check if there is one environment variable that is starting by the current parts
-				// It's not necessary accurate if you have one field that is a prefix of another field.
-				// But it's not really a big deal since it will just loop another time for nothing and could eventually initialize the field. But this case will not occur so often.
-				// To be more accurate, we would have to check the type of the field, because if it's a native type, then we will have to check if the parts are matching an environment variable.
-				// If it's a struct or an array or a map, then we will have to check if there is at least one variable starting by the parts + "_" (which would remove the possibility of having a field being a prefix of another one)
-				// So it's simpler like that. Let's see if I'm wrong or not.
-				if !contains(append(parts, fieldName)) {
-					continue
-				}
+			if containStr(tags, omitempty) && !l.hasVariable(fieldType.Type, append(parts, fieldName), nil) {
+				// no environment variable can be decoded into the field, so it is left as it is.
+				continue
 			}
 		} else {
 			fieldName = fieldType.Name
@@ -236,6 +229,88 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 		}
 	}
 	return nil
+}
+
+var (
+	unmarshalerType     = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
+	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+)
+
+// hasVariable returns false when no environment variable can be decoded into a value of the type t
+// named after the parts. It follows the way the method decode reads each type:
+//   - a string, a bool, an integer or a float, except a uintptr, or a type implementing encoding.TextUnmarshaler,
+//     reads the variable named after the parts;
+//   - a slice reads its elements from the index 0, and stops at the first missing one;
+//   - a type implementing Unmarshaler can read the variable named after the parts,
+//     or the ones starting with them followed by an underscore;
+//   - a struct or a map reads the variables starting with the parts followed by an underscore;
+//   - a struct also reads what its inline (or squash) fields read, since they are decoded with the same parts;
+//   - nothing is decoded into the other kinds, like an array, an interface or a complex.
+//
+// For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
+// hasVariable then returns true, while nothing is decoded into the value.
+// Like in the method decode, a pointer is tested for the interfaces, then considered like the type it points to:
+// only one pointer is followed. A named pointer type has no method, even when the type it points to has some.
+// checked contains the struct types whose inline fields are already checked, so that a struct inlined into itself
+// is checked once. It can be nil.
+func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
+	ptr := t
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	} else {
+		ptr = reflect.PointerTo(t)
+	}
+	// the interfaces come first, like in the method decode.
+	switch {
+	case ptr.Implements(unmarshalerType):
+		return contains(parts)
+	case ptr.Implements(textUnmarshalerType):
+		_, _, exist := lookupEnv(parts)
+		return exist
+	}
+	switch t.Kind() {
+	case reflect.Slice:
+		return contains(append(parts, "0"))
+	case reflect.Map:
+		return containsPrefix(parts)
+	case reflect.Struct:
+		return containsPrefix(parts) || l.inlineHasVariable(t, parts, checked)
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		_, _, exist := lookupEnv(parts)
+		return exist
+	}
+	// The method decodeNative decodes no other kind, like an interface, an array, a complex or a pointer to a pointer.
+	return false
+}
+
+// inlineHasVariable returns true when an environment variable can be decoded into one of the inline (or squash) fields
+// of the struct type t, which the method decodeStruct decodes with the parts of the struct.
+func (l *Lamenv) inlineHasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
+	if checked[t] {
+		return false
+	}
+	if checked == nil {
+		checked = make(map[reflect.Type]bool)
+	}
+	checked[t] = true
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if len(field.PkgPath) > 0 {
+			// like in the method decodeStruct, a field not exported is not decoded.
+			continue
+		}
+		tags, ok := l.lookupTag(field.Tag)
+		if !ok || tags[0] == "-" || (!containStr(tags[1:], squash) && !containStr(tags[1:], inline)) {
+			continue
+		}
+		if l.hasVariable(field.Type, parts, checked) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {

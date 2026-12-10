@@ -14,6 +14,8 @@ import (
 var (
 	duration3h    = 3 * time.Hour
 	durationEmpty = time.Duration(0)
+	port8080      = 8080
+	date20260102  = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 )
 
 // This type is a dummy alias of string which proves that encoding.TextUnmarshaler and encoding.TextMarshaler can be
@@ -28,6 +30,84 @@ func (s *dummyString) UnmarshalText(text []byte) error {
 
 func (s *dummyString) MarshalText() ([]byte, error) {
 	return []byte(strings.Replace(string(*s), "bar", "foo", -1)), nil
+}
+
+// valueString is a string implementing Unmarshaler: it is decoded from the variable <prefix>_VALUE,
+// to prove that a custom implementation can use any variable starting with its prefix.
+type valueString string
+
+func (s *valueString) UnmarshalEnv(parts []string) error {
+	*s = valueString(os.Getenv(buildEnvVariable(append(parts, "VALUE"))))
+	return nil
+}
+
+// envString is a string implementing Unmarshaler: it is decoded from the variable named after its prefix.
+type envString string
+
+func (s *envString) UnmarshalEnv(parts []string) error {
+	*s = envString(os.Getenv(buildEnvVariable(parts)))
+	return nil
+}
+
+// The inline fields of these structs are decoded with the name of the struct.
+type inlinedDate struct {
+	At time.Time `json:"at,inline"`
+}
+
+type squashedEnvString struct {
+	Value envString `mapstructure:",squash"`
+}
+
+type inlinedRange struct {
+	Range inlinedDate `json:"range,inline"`
+}
+
+// hiddenDate has an inline field reading the name of the struct, but it is not exported.
+type hiddenDate struct {
+	At time.Time `json:"at,inline"`
+}
+
+// proxyWithIgnoredInline has inline fields that are not decoded, so they read no variable.
+type proxyWithIgnoredInline struct {
+	hiddenDate `mapstructure:",squash"`
+	Ignored    time.Time `mapstructure:"-,squash"`
+	URL        string    `json:"url"`
+}
+
+// proxyWithUndecodedInline has inline fields of kinds that decode doesn't decode, so they read no variable.
+type proxyWithUndecodedInline struct {
+	Any   interface{} `json:"any,inline"`
+	Array [2]int      `json:"array,inline"`
+	URL   string      `json:"url"`
+}
+
+// inlinedDatePointer has an inline pointer field reading the name of the struct.
+type inlinedDatePointer struct {
+	At *time.Time `json:"at,inline"`
+}
+
+// datePointer is a pointer to a type implementing encoding.TextUnmarshaler, but it has no method itself:
+// decode decodes the struct it points to from its fields.
+type datePointer *time.Time
+
+// selfInlined is inlined into itself.
+type selfInlined struct {
+	Self *selfInlined `json:"self,inline"`
+	Name string       `json:"name"`
+}
+
+// envAndTextString implements both Unmarshaler and encoding.TextUnmarshaler.
+// Unmarshaler has the priority, so it is decoded from the variable <prefix>_VALUE.
+type envAndTextString string
+
+func (s *envAndTextString) UnmarshalEnv(parts []string) error {
+	*s = envAndTextString(os.Getenv(buildEnvVariable(append(parts, "VALUE"))))
+	return nil
+}
+
+func (s *envAndTextString) UnmarshalText(text []byte) error {
+	*s = envAndTextString("text " + string(text))
+	return nil
 }
 
 func TestUnmarshalWithOverriding(t *testing.T) {
@@ -699,6 +779,7 @@ func TestUnmarshal(t *testing.T) {
 		},
 		{
 			title: "time.Duration",
+			parts: []string{"DURATION"},
 			config: &struct {
 				A time.Duration
 				B *time.Duration
@@ -708,8 +789,8 @@ func TestUnmarshal(t *testing.T) {
 				F *time.Duration `mapstructure:"f,omitempty"`
 			}{},
 			env: map[string]string{
-				"A": "60s",
-				"B": "3h",
+				"DURATION_A": "60s",
+				"DURATION_B": "3h",
 			},
 			result: &struct {
 				A time.Duration
@@ -724,7 +805,8 @@ func TestUnmarshal(t *testing.T) {
 				C: durationEmpty,
 				D: &durationEmpty,
 				E: durationEmpty,
-				F: &durationEmpty,
+				// F is omitempty and no environment variable DURATION_F exists, so the pointer is not initialized.
+				F: nil,
 			},
 		},
 		{
@@ -740,6 +822,520 @@ func TestUnmarshal(t *testing.T) {
 			}{
 				A: "barbarbar",
 			},
+		},
+		{
+			title: "omitempty ignores a variable only containing the field name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"MY_PREFIX_MATCH_PROXY": "http://example.invalid",
+				// it contains the prefix of the field followed by an underscore, but doesn't start with it.
+				"MY_PREFIX_MATCH_PROXY_URL": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable starting with a longer name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PROXYS_URL": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "slice ignores a variable only containing the slice name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Slice []string
+			}{},
+			env: map[string]string{
+				"OTHER_PREFIX_MATCH_SLICE_0": "x",
+			},
+			result: &struct {
+				Slice []string
+			}{},
+		},
+		{
+			title: "slice stops at a missing index even if a longer index starts with it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Slice []string
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_SLICE_0": "a",
+				// there is no index 1, so the slice stops after the index 0.
+				"PREFIX_MATCH_SLICE_10": "b",
+			},
+			result: &struct {
+				Slice []string
+			}{
+				Slice: []string{"a"},
+			},
+		},
+		{
+			title: "omitempty ignores the variables of a sibling field for a single value",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Port         *int           `json:"port,omitempty"`
+				PortRange    []int          `json:"port_range"`
+				Timeout      *time.Duration `json:"timeout,omitempty"`
+				TimeoutGrace time.Duration  `json:"timeout_grace"`
+				Date         *time.Time     `json:"date,omitempty"`
+				DateFormat   string         `json:"date_format"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PORT_RANGE_0":  "80",
+				"PREFIX_MATCH_TIMEOUT_GRACE": "5s",
+				"PREFIX_MATCH_DATE_FORMAT":   "x",
+			},
+			result: &struct {
+				Port         *int           `json:"port,omitempty"`
+				PortRange    []int          `json:"port_range"`
+				Timeout      *time.Duration `json:"timeout,omitempty"`
+				TimeoutGrace time.Duration  `json:"timeout_grace"`
+				Date         *time.Time     `json:"date,omitempty"`
+				DateFormat   string         `json:"date_format"`
+			}{
+				PortRange:    []int{80},
+				TimeoutGrace: 5 * time.Second,
+				DateFormat:   "x",
+			},
+		},
+		{
+			title: "omitempty decodes a single value when its variable exists",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Port    *int           `json:"port,omitempty"`
+				Timeout *time.Duration `json:"timeout,omitempty"`
+				Date    *time.Time     `json:"date,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PORT":    "8080",
+				"PREFIX_MATCH_TIMEOUT": "3h",
+				"PREFIX_MATCH_DATE":    "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Port    *int           `json:"port,omitempty"`
+				Timeout *time.Duration `json:"timeout,omitempty"`
+				Date    *time.Time     `json:"date,omitempty"`
+			}{
+				Port:    &port8080,
+				Timeout: &duration3h,
+				Date:    &date20260102,
+			},
+		},
+		{
+			title: "omitempty decodes an Unmarshaler when a variable starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *valueString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_CUSTOM_VALUE": "x",
+			},
+			result: &struct {
+				Custom *valueString `json:"custom,omitempty"`
+			}{
+				Custom: func() *valueString { v := valueString("x"); return &v }(),
+			},
+		},
+		{
+			title: "omitempty decodes an Unmarshaler when a variable is named after it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *envString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_CUSTOM": "x",
+			},
+			result: &struct {
+				Custom *envString `json:"custom,omitempty"`
+			}{
+				Custom: func() *envString { v := envString("x"); return &v }(),
+			},
+		},
+		{
+			title: "omitempty ignores an Unmarshaler when no variable is named after it or starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom  *valueString  `json:"custom,omitempty"`
+				Customs []valueString `json:"customs,omitempty"`
+			}{},
+			env: map[string]string{
+				// these variables only add letters to the name of the field or of the first element of the slice.
+				"PREFIX_MATCH_CUSTOMFILE":    "x",
+				"PREFIX_MATCH_CUSTOMS_0FILE": "x",
+			},
+			result: &struct {
+				Custom  *valueString  `json:"custom,omitempty"`
+				Customs []valueString `json:"customs,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PROXY": "http://example.invalid",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a slice",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts *[]string `json:"hosts,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_HOSTS": "a",
+			},
+			result: &struct {
+				Hosts *[]string `json:"hosts,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a map",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_LABELS": "a",
+			},
+			result: &struct {
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty decodes a slice and a map from the variables of their elements",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts  []string          `json:"hosts,omitempty"`
+				Labels map[string]string `json:"labels,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_HOSTS_0":  "a",
+				"PREFIX_MATCH_LABELS_K": "b",
+			},
+			result: &struct {
+				Hosts  []string          `json:"hosts,omitempty"`
+				Labels map[string]string `json:"labels,omitempty"`
+			}{
+				Hosts:  []string{"a"},
+				Labels: map[string]string{"k": "b"},
+			},
+		},
+		{
+			title: "omitempty ignores the variables of a sibling field for a slice",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Hosts     *[]string `json:"hosts,omitempty"`
+				HostsMode string    `json:"hosts_mode"`
+			}{},
+			env: map[string]string{
+				// a slice reads its elements from the index 0, and there is no variable for it.
+				"PREFIX_MATCH_HOSTS_MODE": "x",
+			},
+			result: &struct {
+				Hosts     *[]string `json:"hosts,omitempty"`
+				HostsMode string    `json:"hosts_mode"`
+			}{
+				HostsMode: "x",
+			},
+		},
+		{
+			title: "omitempty initializes a struct when the variable of a sibling field starts with its name",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+				ProxyMode string `json:"proxy_mode"`
+			}{},
+			env: map[string]string{
+				// Only the prefix of a struct is checked: the variable can be read into it as far as this check knows.
+				"PREFIX_MATCH_PROXY_MODE": "x",
+			},
+			result: &struct {
+				Proxy *struct {
+					URL string `json:"url"`
+				} `json:"proxy,omitempty"`
+				ProxyMode string `json:"proxy_mode"`
+			}{
+				Proxy: &struct {
+					URL string `json:"url"`
+				}{},
+				ProxyMode: "x",
+			},
+		},
+		{
+			title: "omitempty decodes a type implementing both Unmarshaler and encoding.TextUnmarshaler like an Unmarshaler",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Custom *envAndTextString `json:"custom,omitempty"`
+			}{},
+			env: map[string]string{
+				// no variable is named after the field, which is enough for an Unmarshaler.
+				"PREFIX_MATCH_CUSTOM_VALUE": "x",
+			},
+			result: &struct {
+				Custom *envAndTextString `json:"custom,omitempty"`
+			}{
+				Custom: func() *envAndTextString { v := envAndTextString("x"); return &v }(),
+			},
+		},
+		{
+			title: "omitempty decodes a slice of struct from the variables of its first element",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Servers []struct {
+					Name string `json:"name"`
+				} `json:"servers,omitempty"`
+			}{},
+			env: map[string]string{
+				// no variable is named after the first element, only after its fields.
+				"PREFIX_MATCH_SERVERS_0_NAME": "a",
+			},
+			result: &struct {
+				Servers []struct {
+					Name string `json:"name"`
+				} `json:"servers,omitempty"`
+			}{
+				Servers: []struct {
+					Name string `json:"name"`
+				}{{Name: "a"}},
+			},
+		},
+		{
+			title: "omitempty decodes a struct from the variable read by its inline fields",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date   *inlinedDate       `json:"date,omitempty"`
+				Custom *squashedEnvString `json:"custom,omitempty"`
+				Window *inlinedRange      `json:"window,omitempty"`
+			}{},
+			env: map[string]string{
+				// the inline fields are decoded with the name of their struct, so they read these variables.
+				"PREFIX_MATCH_DATE":   "2026-01-02T03:04:05Z",
+				"PREFIX_MATCH_CUSTOM": "x",
+				"PREFIX_MATCH_WINDOW": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date   *inlinedDate       `json:"date,omitempty"`
+				Custom *squashedEnvString `json:"custom,omitempty"`
+				Window *inlinedRange      `json:"window,omitempty"`
+			}{
+				Date:   &inlinedDate{At: date20260102},
+				Custom: &squashedEnvString{Value: "x"},
+				Window: &inlinedRange{Range: inlinedDate{At: date20260102}},
+			},
+		},
+		{
+			title: "omitempty decodes a struct from the variable read by an inline pointer field",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date *inlinedDatePointer `json:"date,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_DATE": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date *inlinedDatePointer `json:"date,omitempty"`
+			}{
+				Date: &inlinedDatePointer{At: &date20260102},
+			},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct when no decoded inline field reads it",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_PROXY": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Proxy *proxyWithIgnoredInline `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a struct when its field named inline isn't inlined",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Named *struct {
+					Mode string `json:"inline"`
+				} `json:"named,omitempty"`
+			}{},
+			// only the options of a tag make a field inline: the field Mode reads PREFIX_MATCH_NAMED_INLINE.
+			env: map[string]string{
+				"PREFIX_MATCH_NAMED": "x",
+			},
+			result: &struct {
+				Named *struct {
+					Mode string `json:"inline"`
+				} `json:"named,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty decodes a value of every kind read from a single variable",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				String  string  `json:"string,omitempty"`
+				Bool    bool    `json:"bool,omitempty"`
+				Int     int     `json:"int,omitempty"`
+				Int8    int8    `json:"int8,omitempty"`
+				Int16   int16   `json:"int16,omitempty"`
+				Int32   int32   `json:"int32,omitempty"`
+				Int64   int64   `json:"int64,omitempty"`
+				Uint    uint    `json:"uint,omitempty"`
+				Uint8   uint8   `json:"uint8,omitempty"`
+				Uint16  uint16  `json:"uint16,omitempty"`
+				Uint32  uint32  `json:"uint32,omitempty"`
+				Uint64  uint64  `json:"uint64,omitempty"`
+				Float32 float32 `json:"float32,omitempty"`
+				Float64 float64 `json:"float64,omitempty"`
+			}{},
+			env: map[string]string{
+				"PREFIX_MATCH_STRING":  "a",
+				"PREFIX_MATCH_BOOL":    "true",
+				"PREFIX_MATCH_INT":     "-1",
+				"PREFIX_MATCH_INT8":    "-8",
+				"PREFIX_MATCH_INT16":   "-16",
+				"PREFIX_MATCH_INT32":   "-32",
+				"PREFIX_MATCH_INT64":   "-64",
+				"PREFIX_MATCH_UINT":    "1",
+				"PREFIX_MATCH_UINT8":   "8",
+				"PREFIX_MATCH_UINT16":  "16",
+				"PREFIX_MATCH_UINT32":  "32",
+				"PREFIX_MATCH_UINT64":  "64",
+				"PREFIX_MATCH_FLOAT32": "0.5",
+				"PREFIX_MATCH_FLOAT64": "0.25",
+			},
+			result: &struct {
+				String  string  `json:"string,omitempty"`
+				Bool    bool    `json:"bool,omitempty"`
+				Int     int     `json:"int,omitempty"`
+				Int8    int8    `json:"int8,omitempty"`
+				Int16   int16   `json:"int16,omitempty"`
+				Int32   int32   `json:"int32,omitempty"`
+				Int64   int64   `json:"int64,omitempty"`
+				Uint    uint    `json:"uint,omitempty"`
+				Uint8   uint8   `json:"uint8,omitempty"`
+				Uint16  uint16  `json:"uint16,omitempty"`
+				Uint32  uint32  `json:"uint32,omitempty"`
+				Uint64  uint64  `json:"uint64,omitempty"`
+				Float32 float32 `json:"float32,omitempty"`
+				Float64 float64 `json:"float64,omitempty"`
+			}{
+				String:  "a",
+				Bool:    true,
+				Int:     -1,
+				Int8:    -8,
+				Int16:   -16,
+				Int32:   -32,
+				Int64:   -64,
+				Uint:    1,
+				Uint8:   8,
+				Uint16:  16,
+				Uint32:  32,
+				Uint64:  64,
+				Float32: 0.5,
+				Float64: 0.25,
+			},
+		},
+		{
+			title: "omitempty ignores a variable named after a value of a kind that is not decoded",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Uintptr *uintptr                  `json:"uintptr,omitempty"`
+				Complex *complex128               `json:"complex,omitempty"`
+				Array   *[2]int                   `json:"array,omitempty"`
+				Any     *interface{}              `json:"any,omitempty"`
+				Pointer **int                     `json:"pointer,omitempty"`
+				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
+			}{},
+			// decode reads nothing into these kinds, nor into a pointer to a pointer, so the pointers are left nil.
+			env: map[string]string{
+				"PREFIX_MATCH_UINTPTR": "1",
+				"PREFIX_MATCH_COMPLEX": "1",
+				"PREFIX_MATCH_ARRAY":   "1",
+				"PREFIX_MATCH_ANY":     "1",
+				"PREFIX_MATCH_POINTER": "1",
+				"PREFIX_MATCH_PROXY":   "1",
+			},
+			result: &struct {
+				Uintptr *uintptr                  `json:"uintptr,omitempty"`
+				Complex *complex128               `json:"complex,omitempty"`
+				Array   *[2]int                   `json:"array,omitempty"`
+				Any     *interface{}              `json:"any,omitempty"`
+				Pointer **int                     `json:"pointer,omitempty"`
+				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty ignores a variable named after a value of a named pointer type",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date datePointer `json:"date,omitempty"`
+			}{},
+			// decode doesn't decode the field from this variable, since datePointer doesn't implement encoding.TextUnmarshaler.
+			env: map[string]string{
+				"PREFIX_MATCH_DATE": "2026-01-02T03:04:05Z",
+			},
+			result: &struct {
+				Date datePointer `json:"date,omitempty"`
+			}{},
+		},
+		{
+			title: "omitempty doesn't apply to an inline field",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Date *inlinedDate `json:"date,inline,omitempty"`
+			}{},
+			// an inline field is decoded with the name of its struct, whatever its options.
+			env: map[string]string{},
+			result: &struct {
+				Date *inlinedDate `json:"date,inline,omitempty"`
+			}{
+				Date: &inlinedDate{},
+			},
+		},
+		{
+			title: "omitempty ignores a struct inlined into itself",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Node *selfInlined `json:"node,omitempty"`
+			}{},
+			// looking for a variable read by the inline fields must stop, as no variable exists.
+			env: map[string]string{},
+			result: &struct {
+				Node *selfInlined `json:"node,omitempty"`
+			}{},
 		},
 	}
 	for _, test := range testSuites {
