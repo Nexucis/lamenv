@@ -859,8 +859,8 @@ func TestUnmarshalNumberRange(t *testing.T) {
 		{
 			title:  "uint64 negative, not a number, starting with digits beyond the range of a uint64",
 			config: &struct{ A uint64 }{},
-			// strconv.ParseInt returns a range error for it: it stops at the digit overflowing 64 bits,
-			// before reading the x. isNegativeInteger looks at the whole value, so the x makes it a syntax error.
+			// strconv.ParseInt returns a range error for it: it reads the digits as a uint64, and stops at the one
+			// overflowing it, before reading the x. isNegativeInteger looks at the whole value, so the x makes it a syntax error.
 			env: map[string]string{"NUM_A": "-99999999999999999999x"},
 			err: strconv.ErrSyntax,
 		},
@@ -872,11 +872,18 @@ func TestUnmarshalNumberRange(t *testing.T) {
 			err: strconv.ErrSyntax,
 		},
 		{
-			title:  "int8 not a number starting with digits beyond the range of an int64",
+			title:  "int8 not a number starting with digits beyond the range of a uint64",
 			config: &struct{ A int8 }{},
-			// strconv stops at the digit overflowing 64 bits, before reading the x.
+			// strconv.ParseInt reads the digits as a uint64, and stops at the one overflowing it, before reading the x.
 			env: map[string]string{"NUM_A": "99999999999999999999x"},
 			err: strconv.ErrRange,
+		},
+		{
+			title:  "int8 not a number starting with digits beyond the range of an int64 only",
+			config: &struct{ A int8 }{},
+			// its digits fit in a uint64, so strconv.ParseInt reads them all, then the x.
+			env: map[string]string{"NUM_A": "9223372036854775808x"},
+			err: strconv.ErrSyntax,
 		},
 		{
 			title:  "int8 negative, not a number, starting with too many digits",
