@@ -4599,3 +4599,50 @@ func TestMarshalFloat(t *testing.T) {
 		})
 	}
 }
+
+type keptParts struct {
+	parts []string
+}
+
+func (k *keptParts) UnmarshalEnv(parts []string) error {
+	k.parts = parts
+	return nil
+}
+
+func TestUnmarshalerKeepsItsParts(t *testing.T) {
+	var object struct {
+		A struct {
+			B struct {
+				K   keptParts `json:"k"`
+				Two string    `json:"two"`
+			} `json:"b"`
+		} `json:"a"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"KEEP"}))
+	assert.Equal(t, []string{"KEEP", "a", "b", "k"}, object.A.B.K.parts)
+}
+
+type keptMarshalParts struct {
+	into *[]string
+}
+
+func (k keptMarshalParts) MarshalEnv(parts []string) error {
+	*k.into = parts
+	return nil
+}
+
+func TestMarshalerKeepsItsParts(t *testing.T) {
+	t.Setenv("KEEP_A_B_TWO", "")
+	var got []string
+	var object struct {
+		A struct {
+			B struct {
+				K   keptMarshalParts `json:"k"`
+				Two string           `json:"two"`
+			} `json:"b"`
+		} `json:"a"`
+	}
+	object.A.B.K.into = &got
+	require.NoError(t, Marshal(&object, []string{"KEEP"}))
+	assert.Equal(t, []string{"KEEP", "a", "b", "k"}, got)
+}

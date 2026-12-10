@@ -40,7 +40,7 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	}
 
 	if p, ok := ptr.Interface().(Unmarshaler); ok {
-		if err := l.asNewObject(func() error { return p.UnmarshalEnv(parts) }); err != nil {
+		if err := l.asNewObject(func() error { return p.UnmarshalEnv(append([]string(nil), parts...)) }); err != nil {
 			return err
 		}
 		// in case the method UnmarshalEnv() is setting some parameter in the struct, we have to save these changes
