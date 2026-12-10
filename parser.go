@@ -172,9 +172,8 @@ func bfs(parts []string, r *ring) (string, error) {
 					if paths > 1 {
 						return "", fmt.Errorf("too many possibilities available when choosing the key '%s'", prefix.value)
 					}
-					if paths == 1 {
-						result = prefix.value
-					}
+					// this prefix leads to the only path found so far.
+					result = prefix.value
 				}
 			}
 		case deadLeaf:
@@ -186,23 +185,25 @@ func bfs(parts []string, r *ring) (string, error) {
 					if paths > 1 {
 						return "", fmt.Errorf("too many possibilities available when choosing the key '%s'", prefix.value)
 					}
-					if paths == 1 {
-						result = prefix.value
-					}
+					// this prefix leads to the only path found so far.
+					result = prefix.value
 				}
 			}
 		default:
 			// Test every possible path for each prefix find.
 			// And hope there would one or less possible path at the end.
 			for _, prefix := range prefixes {
+				pathsBefore := paths
 				for _, child := range current.children {
 					pathPossibility(parts, prefix.endPos+1, child, &paths)
 					if paths > 1 {
 						return "", fmt.Errorf("too many possibilities available when choosing the key '%s'", prefix.value)
 					}
-					if paths == 1 {
-						result = prefix.value
-					}
+				}
+				// Only keep the prefix if it is the one leading to the path found.
+				// Otherwise, a later prefix without any path would override the right one.
+				if paths > pathsBefore {
+					result = prefix.value
 				}
 			}
 		}

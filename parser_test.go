@@ -517,6 +517,7 @@ func TestGuessPrefix(t *testing.T) {
 		r      *ring
 		part   string
 		result string
+		err    string
 	}{
 		{
 			title: "leaf",
@@ -558,10 +559,248 @@ func TestGuessPrefix(t *testing.T) {
 			part:   "a_b_0_0_0",
 			result: "a_b_0_0",
 		},
+		{
+			title: "node and leaf with the same value",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "a",
+							},
+						},
+					},
+				},
+			},
+			part:   "k_a_a",
+			result: "k",
+		},
+		{
+			title: "several paths through leaves",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  leaf,
+						value: "b_x",
+					},
+					{
+						kind:  leaf,
+						value: "x",
+					},
+				},
+			},
+			// it can be the field b_x of the key "a", or the field x of the key "a_b".
+			part: "a_b_x",
+			err:  "too many possibilities available when choosing the key 'a_b'",
+		},
+		{
+			title: "several paths through a node",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  leaf,
+						value: "x",
+					},
+					{
+						kind:  node,
+						value: "b",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+				},
+			},
+			// it can be the field x of the key "a_b", or the field b.x of the key "a".
+			part: "a_b_x",
+			err:  "too many possibilities available when choosing the key 'a'",
+		},
+		{
+			title: "several paths through a map",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// it can be the key "m_x" of the map m for the key "a", or the key "x" of the map m for the key "a_m".
+			part: "a_m_m_x",
+			err:  "too many possibilities available when choosing the key 'a_m'",
+		},
+		{
+			title: "one path through a map",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// it can only be the key "x" of the map m for the key "a".
+			part:   "a_m_x",
+			result: "a",
+		},
+		{
+			title: "no path",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+					{
+						kind:  leaf,
+						value: "b",
+					},
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// a has no field y, b is not at the end, and nothing comes after m: the variable matches no key.
+			part:   "k_a_y_b_m",
+			result: "",
+		},
+		{
+			title: "path found before a leaf and a map named like a part of the key",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "m",
+							},
+						},
+					},
+					{
+						kind:  leaf,
+						value: "x",
+					},
+					{
+						kind:  deadLeaf,
+						value: "m",
+					},
+				},
+			},
+			// only the key "k_x" has a path (a.m): x is not at the end, and nothing comes after m.
+			part:   "k_x_a_m",
+			result: "k_x",
+		},
+		{
+			title: "node named with several parts",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a_b",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+				},
+			},
+			// it can only be the field a_b.x for the key "k".
+			part:   "k_a_b_x",
+			result: "k",
+		},
+		{
+			title: "several paths through the same node",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "a",
+						children: []*ring{
+							{
+								kind:  deadLeaf,
+								value: "m",
+							},
+						},
+					},
+				},
+			},
+			// it can be the key "a_m_x" of a.m for the key "k", or the key "x" of a.m for the key "k_a_m".
+			part: "k_a_m_a_m_x",
+			err:  "too many possibilities available when choosing the key 'k_a_m'",
+		},
+		{
+			title: "several paths, the one through a node found first",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  node,
+						value: "b",
+						children: []*ring{
+							{
+								kind:  leaf,
+								value: "x",
+							},
+						},
+					},
+					{
+						kind:  leaf,
+						value: "x",
+					},
+				},
+			},
+			// it can be the field b.x for the key "a", or the field x for the key "a_b".
+			part: "a_b_x",
+			err:  "too many possibilities available when choosing the key 'a_b'",
+		},
+		{
+			title: "map named with several parts and nothing after it",
+			r: &ring{
+				kind: root,
+				children: []*ring{
+					{
+						kind:  deadLeaf,
+						value: "m_x",
+					},
+				},
+			},
+			// nothing comes after the map m_x: the variable matches no key.
+			part:   "k_m_x",
+			result: "",
+		},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
 			prefix, err := guessPrefix(strings.Split(test.part, "_"), test.r)
+			if test.err != "" {
+				assert.EqualError(t, err, test.err)
+				return
+			}
 			assert.NoError(t, err)
 			assert.Equal(t, test.result, prefix)
 		})

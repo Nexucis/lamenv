@@ -585,6 +585,77 @@ func TestUnmarshal(t *testing.T) {
 			},
 		},
 		{
+			title: "map of struct with a field named like its parent",
+			config: &struct {
+				Map map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				} `json:"map"`
+			}{},
+			env: map[string]string{
+				"MAP_K_A_A": "1",
+			},
+			result: &struct {
+				Map map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				} `json:"map"`
+			}{
+				Map: map[string]struct {
+					A struct {
+						A int `json:"a"`
+					} `json:"a"`
+				}{
+					"k": {A: struct {
+						A int `json:"a"`
+					}{A: 1}},
+				},
+			},
+		},
+		{
+			title: "map of struct with a key ending with the name of another field",
+			parts: []string{"SIBLING"},
+			config: &struct {
+				Map map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				} `json:"map"`
+			}{},
+			env: map[string]string{
+				// B has no field A, so the only possible key is "k_b".
+				"SIBLING_MAP_K_B_A_X": "5",
+			},
+			result: &struct {
+				Map map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				} `json:"map"`
+			}{
+				Map: map[string]struct {
+					A struct {
+						X int `json:"x"`
+					} `json:"a"`
+					B struct {
+						Y int `json:"y"`
+					} `json:"b"`
+				}{
+					"k_b": {A: struct {
+						X int `json:"x"`
+					}{X: 5}},
+				},
+			},
+		},
+		{
 			title: "squash",
 			config: &struct {
 				S struct {
