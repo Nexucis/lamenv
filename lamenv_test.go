@@ -1329,6 +1329,39 @@ func TestLamenv_UnmarshalWithACopyKeptAfterTheCall(t *testing.T) {
 	assert.Equal(t, map[string]int{"a": 1, "b": 2}, m)
 }
 
+// savedLamenv is the copy of reentrantLamenv that savingField makes during the call.
+var savedLamenv Lamenv
+
+// savingField implements Unmarshaler by saving a copy of the Lamenv decoding the struct holding it in savedLamenv,
+// without using it.
+type savingField struct{}
+
+func (s *savingField) UnmarshalEnv([]string) error {
+	savedLamenv = *reentrantLamenv
+	return nil
+}
+
+func TestLamenv_UnmarshalAfterPuttingBackACopy(t *testing.T) {
+	type value struct {
+		S savingField    `json:"s"`
+		M map[string]int `json:"m"`
+	}
+	t.Setenv("RESTORE_M_A", "1")
+	reentrantLamenv = New()
+	var v value
+	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"RESTORE"}))
+	assert.Equal(t, map[string]int{"a": 1}, v.M)
+	// A copy made during a call, put back into the Lamenv once the call has ended, doesn't bring the call back:
+	// the next call starts with every variable set, RESTORE_M_A, read during the call, and RESTORE_M_B, set after it.
+	*reentrantLamenv = savedLamenv
+	t.Setenv("RESTORE_M_B", "2")
+	m := map[string]int{}
+	assert.NoError(t, reentrantLamenv.Unmarshal(&m, []string{"RESTORE", "M"}))
+	assert.Equal(t, map[string]int{"a": 1, "b": 2}, m)
+	// and it drops the list of the variables not read when it ends.
+	assert.Nil(t, reentrantLamenv.env)
+}
+
 // panicField implements Unmarshaler by panicking.
 type panicField struct{}
 

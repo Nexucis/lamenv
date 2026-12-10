@@ -111,9 +111,9 @@ func Marshal(object interface{}, parts []string) error {
 // A copy of a Lamenv is another Lamenv with the same configuration, even when it's made during a call:
 // its calls don't go on with the calls of the Lamenv it was copied from.
 type Lamenv struct {
-	// owner is the Lamenv whose call of the method Unmarshal is in progress, nil between calls.
+	// call is the call of the method Unmarshal in progress, nil between calls.
 	// A copy made during a call gets the state of that call, but isn't its owner.
-	owner *Lamenv
+	call *unmarshalCall
 	// tagSupports is a list of tag like "yaml", "json"
 	// that the code will look at it to know the name of the field
 	tagSupports []string
@@ -146,16 +146,27 @@ func New() *Lamenv {
 // A copy of the Lamenv isn't the same Lamenv, even when it's made during the call: its calls start like the calls
 // of a new one.
 func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
-	if l.owner != l {
+	if l.call == nil || l.call.owner != l {
 		// No call of this Lamenv is in progress: the call owns the state of the decoding. It starts with every
 		// environment variable as not read, whatever an earlier call read, and drops the list of these variables
 		// when it ends, even on a panic. A call made during the decoding goes on with the variables not read yet.
 		// The state starts empty, and only the configuration is kept, so a copy made during a call of another Lamenv
 		// doesn't go on with that call. A new configuration field has to be kept here.
-		*l = Lamenv{tagSupports: l.tagSupports, owner: l, env: environ()}
-		defer func() { l.owner, l.env = nil, nil }()
+		call := &unmarshalCall{owner: l}
+		*l = Lamenv{tagSupports: l.tagSupports, call: call, env: environ()}
+		defer func() {
+			call.owner = nil
+			l.call, l.env = nil, nil
+		}()
 	}
 	return l.decode(reflect.ValueOf(object), parts)
+}
+
+// unmarshalCall is a call of the method Unmarshal, kept by the copies of the Lamenv made during the call.
+type unmarshalCall struct {
+	// owner is the Lamenv making the call, nil once the call has ended. So a copy made during the call doesn't keep
+	// that Lamenv once the call has ended, and the copy, put back into it, doesn't go on with the call.
+	owner *Lamenv
 }
 
 // environ returns the names of the environment variables.
