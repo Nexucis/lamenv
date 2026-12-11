@@ -79,11 +79,10 @@ type proxyWithIgnoredInline struct {
 	URL        string    `json:"url"`
 }
 
-// proxyWithUndecodedInline has inline fields of kinds that decode doesn't decode, so they read no variable.
+// proxyWithUndecodedInline has an inline field of a kind that decode doesn't decode, so it reads no variable.
 type proxyWithUndecodedInline struct {
-	Any   interface{} `json:"any,inline"`
-	Array [2]int      `json:"array,inline"`
-	URL   string      `json:"url"`
+	Any interface{} `json:"any,inline"`
+	URL string      `json:"url"`
 }
 
 // inlinedDatePointer has an inline pointer field reading the name of the struct.
@@ -2444,7 +2443,6 @@ func TestUnmarshal(t *testing.T) {
 			config: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Array   *[2]int                   `json:"array,omitempty"`
 				Any     *interface{}              `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
@@ -2453,7 +2451,6 @@ func TestUnmarshal(t *testing.T) {
 			env: map[string]string{
 				"PREFIX_MATCH_UINTPTR": "1",
 				"PREFIX_MATCH_COMPLEX": "1",
-				"PREFIX_MATCH_ARRAY":   "1",
 				"PREFIX_MATCH_ANY":     "1",
 				"PREFIX_MATCH_POINTER": "1",
 				"PREFIX_MATCH_PROXY":   "1",
@@ -2461,7 +2458,6 @@ func TestUnmarshal(t *testing.T) {
 			result: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Array   *[2]int                   `json:"array,omitempty"`
 				Any     *interface{}              `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
@@ -4763,4 +4759,173 @@ func TestUnmarshalFieldTagOptionsWithSpaces(t *testing.T) {
 		require.NoError(t, Unmarshal(&object, []string{"SPACES"}))
 		assert.Equal(t, "x", object.Inner.A)
 	})
+}
+
+func TestUnmarshalArray(t *testing.T) {
+	type elem struct {
+		N string `json:"n"`
+	}
+	testSuites := []struct {
+		title  string
+		env    map[string]string
+		object func() any
+		want   any
+	}{
+		{
+			title: "elements",
+			env:   map[string]string{"ARR_A_0": "1", "ARR_A_1": "2"},
+			object: func() any {
+				return &struct {
+					A [2]int `json:"a"`
+				}{}
+			},
+			want: &struct {
+				A [2]int `json:"a"`
+			}{A: [2]int{1, 2}},
+		},
+		{
+			title: "in place",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct{ A [2]int }{A: [2]int{7, 8}}
+			},
+			want: &struct{ A [2]int }{A: [2]int{1, 8}},
+		},
+		{
+			title: "stops at the first missing index",
+			env:   map[string]string{"ARR_A_1": "2"},
+			object: func() any {
+				return &struct{ A [2]int }{}
+			},
+			want: &struct{ A [2]int }{},
+		},
+		{
+			title: "index past the length",
+			env:   map[string]string{"ARR_A_0": "1", "ARR_A_1": "2", "ARR_A_2": "3"},
+			object: func() any {
+				return &struct{ A [2]int }{}
+			},
+			want: &struct{ A [2]int }{A: [2]int{1, 2}},
+		},
+		{
+			title: "array of struct",
+			env:   map[string]string{"ARR_A_0_N": "x"},
+			object: func() any {
+				return &struct{ A [2]elem }{}
+			},
+			want: &struct{ A [2]elem }{A: [2]elem{{N: "x"}, {}}},
+		},
+		{
+			title: "omitempty",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A [2]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A [2]int `json:"a,omitempty"`
+			}{A: [2]int{1, 0}},
+		},
+		{
+			title: "pointer to array",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A *[2]int `json:"a"`
+				}{}
+			},
+			want: &struct {
+				A *[2]int `json:"a"`
+			}{A: &[2]int{1, 0}},
+		},
+		{
+			title: "omitempty leaves a pointer to an array nil without a variable with an index",
+			env:   map[string]string{"ARR_A": "1"},
+			object: func() any {
+				return &struct {
+					A *[2]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A *[2]int `json:"a,omitempty"`
+			}{},
+		},
+		{
+			title: "zero-length array with omitempty",
+			env:   map[string]string{"ARR_A_0": "1"},
+			object: func() any {
+				return &struct {
+					A *[0]int `json:"a,omitempty"`
+				}{}
+			},
+			want: &struct {
+				A *[0]int `json:"a,omitempty"`
+			}{},
+		},
+		{
+			title: "map of arrays",
+			env:   map[string]string{"ARR_M_K_0": "1"},
+			object: func() any {
+				return &struct {
+					M map[string][2]int `json:"m"`
+				}{}
+			},
+			want: &struct {
+				M map[string][2]int `json:"m"`
+			}{M: map[string][2]int{"k": {1, 0}}},
+		},
+	}
+	for _, test := range testSuites {
+		t.Run(test.title, func(t *testing.T) {
+			for name, value := range test.env {
+				t.Setenv(name, value)
+			}
+			object := test.object()
+			require.NoError(t, Unmarshal(object, []string{"ARR"}))
+			assert.Equal(t, test.want, object)
+		})
+	}
+}
+
+func TestMarshalArray(t *testing.T) {
+	type object struct {
+		A [2]int
+	}
+	for _, name := range []string{"ARR_A", "ARR_A_0", "ARR_A_1"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	require.NoError(t, Marshal(object{A: [2]int{1, 2}}, []string{"ARR"}))
+	assert.Equal(t, "1", os.Getenv("ARR_A_0"))
+	assert.Equal(t, "2", os.Getenv("ARR_A_1"))
+	_, exist := os.LookupEnv("ARR_A")
+	assert.False(t, exist)
+
+	var got object
+	require.NoError(t, Unmarshal(&got, []string{"ARR"}))
+	assert.Equal(t, [2]int{1, 2}, got.A)
+}
+
+func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
+	one := 1
+	pOne := &one
+	object := struct {
+		C  complex128
+		Ch chan int
+		F  func()
+		I  interface{}
+		U  uintptr
+		PP **int
+	}{C: 1 + 2i, Ch: make(chan int), F: func() {}, I: "x", U: 1, PP: &pOne}
+	names := []string{"SKIP_C", "SKIP_CH", "SKIP_F", "SKIP_I", "SKIP_U", "SKIP_PP"}
+	for _, name := range names {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	require.NoError(t, Marshal(object, []string{"SKIP"}))
+	for _, name := range names {
+		_, exist := os.LookupEnv(name)
+		assert.False(t, exist, name)
+	}
 }
