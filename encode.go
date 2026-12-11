@@ -26,7 +26,7 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 	}
 
 	if p, ok := ptr.Interface().(Marshaler); ok {
-		return p.MarshalEnv(parts)
+		return p.MarshalEnv(append([]string(nil), parts...))
 	}
 
 	if p, ok := ptr.Interface().(encoding.TextMarshaler); ok {
