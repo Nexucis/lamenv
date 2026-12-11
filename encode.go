@@ -117,7 +117,25 @@ func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
 	return nil
 }
 
+// isZeroer is implemented by the types that decide by themselves if they are zero, like time.Time.
+type isZeroer interface {
+	IsZero() bool
+}
+
 func isZero(v reflect.Value) bool {
+	if v.CanInterface() {
+		if z, ok := v.Interface().(isZeroer); ok {
+			// A nil pointer is zero, also when an interface holds it, without calling IsZero:
+			// a value method like time.Time.IsZero panics when it's called through a nil pointer.
+			if v.Kind() == reflect.Interface {
+				v = v.Elem()
+			}
+			if v.Kind() == reflect.Pointer && v.IsNil() {
+				return true
+			}
+			return z.IsZero()
+		}
+	}
 	kind := v.Kind()
 	switch kind {
 	case reflect.String:
@@ -129,6 +147,13 @@ func isZero(v reflect.Value) bool {
 		return v.Len() == 0
 	case reflect.Map:
 		return v.Len() == 0
+	case reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			if !isZero(v.Index(i)) {
+				return false
+			}
+		}
+		return true
 	case reflect.Int,
 		reflect.Int8,
 		reflect.Int16,
