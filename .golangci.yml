@@ -2,10 +2,13 @@ version: "2"
 linters:
   default: standard
   enable:
+    - copyloopvar
     - errorlint
     - gocritic
     - gosec
+    - intrange
     - misspell
+    - modernize
     - nolintlint
     - perfsprint
     - revive
@@ -13,6 +16,10 @@ linters:
     - unconvert
     - unparam
     - usestdlibvars
+  settings:
+    modernize:
+      disable:
+        - omitzero
 formatters:
   enable:
     - gofmt

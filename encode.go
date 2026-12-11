@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -24,11 +25,11 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 		ptr.Elem().Set(v)
 	}
 
-	if p, ok := ptr.Interface().(Marshaler); ok {
-		return p.MarshalEnv(append([]string(nil), parts...))
+	if p, ok := reflect.TypeAssert[Marshaler](ptr); ok {
+		return p.MarshalEnv(slices.Clone(parts))
 	}
 
-	if p, ok := ptr.Interface().(encoding.TextMarshaler); ok {
+	if p, ok := reflect.TypeAssert[encoding.TextMarshaler](ptr); ok {
 		raw, err := p.MarshalText()
 		if err != nil {
 			return err
@@ -64,7 +65,7 @@ func (l *Lamenv) encodeSlice(value reflect.Value, parts []string) error {
 	if value.Kind() == reflect.Slice && value.IsNil() {
 		return nil
 	}
-	for i := 0; i < value.Len(); i++ {
+	for i := range value.Len() {
 		if err := l.encode(value.Index(i), append(parts, strconv.Itoa(i))); err != nil {
 			return err
 		}
@@ -88,7 +89,7 @@ func (l *Lamenv) encodeMap(value reflect.Value, parts []string) error {
 }
 
 func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
-	for i := 0; i < value.NumField(); i++ {
+	for i := range value.NumField() {
 		field := value.Field(i)
 		fieldType := value.Type().Field(i)
 		if len(fieldType.PkgPath) > 0 {
@@ -123,7 +124,7 @@ type isZeroer interface {
 
 func isZero(v reflect.Value) bool {
 	if v.CanInterface() {
-		if z, ok := v.Interface().(isZeroer); ok {
+		if z, ok := reflect.TypeAssert[isZeroer](v); ok {
 			// A nil pointer is zero, also when an interface holds it, without calling IsZero:
 			// a value method like time.Time.IsZero panics when it's called through a nil pointer.
 			if v.Kind() == reflect.Interface {
@@ -147,7 +148,7 @@ func isZero(v reflect.Value) bool {
 	case reflect.Map:
 		return v.Len() == 0
 	case reflect.Array:
-		for i := 0; i < v.Len(); i++ {
+		for i := range v.Len() {
 			if !isZero(v.Index(i)) {
 				return false
 			}
@@ -173,7 +174,7 @@ func isZero(v reflect.Value) bool {
 		return !v.Bool()
 	case reflect.Struct:
 		vt := v.Type()
-		for i := 0; i < v.NumField(); i++ {
+		for i := range v.NumField() {
 			if len(vt.Field(i).PkgPath) > 0 {
 				continue // Private field
 			}

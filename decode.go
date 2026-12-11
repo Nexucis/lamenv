@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ const (
 	inline    = "inline"
 )
 
-var durationType = reflect.TypeOf(time.Duration(0))
+var durationType = reflect.TypeFor[time.Duration]()
 
 func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 	if stop, err := l.stopRecursion(conf.Type(), parts); stop || err != nil {
@@ -41,8 +40,8 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 		ptr.Elem().Set(v)
 	}
 
-	if p, ok := ptr.Interface().(Unmarshaler); ok {
-		if err := l.asNewObject(func() error { return p.UnmarshalEnv(append([]string(nil), parts...)) }); err != nil {
+	if p, ok := reflect.TypeAssert[Unmarshaler](ptr); ok {
+		if err := l.asNewObject(func() error { return p.UnmarshalEnv(slices.Clone(parts)) }); err != nil {
 			return err
 		}
 		// in case the method UnmarshalEnv() is setting some parameter in the struct, we have to save these changes
@@ -287,7 +286,7 @@ func (l *Lamenv) unread() int {
 // textUnmarshaler returns the value of ptr as an encoding.TextUnmarshaler whose method UnmarshalText
 // is called through the method asNewObject, if ptr implements encoding.TextUnmarshaler.
 func (l *Lamenv) textUnmarshaler(ptr reflect.Value) (encoding.TextUnmarshaler, bool) {
-	p, ok := ptr.Interface().(encoding.TextUnmarshaler)
+	p, ok := reflect.TypeAssert[encoding.TextUnmarshaler](ptr)
 	if !ok {
 		return nil, false
 	}
@@ -355,8 +354,7 @@ func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if ptr.Implements(reflect.TypeOf((*Unmarshaler)(nil)).Elem()) ||
-		ptr.Implements(reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()) {
+	if ptr.Implements(unmarshalerType) || ptr.Implements(textUnmarshalerType) {
 		// the method decode calls the method of the interface, without decoding the fields, so it can't recurse.
 		// The struct type is being decoded field by field because it was reached through a named pointer type,
 		// which has no method.
@@ -404,15 +402,12 @@ func (l *Lamenv) decodedThroughAnotherField(d *structDecoding, t reflect.Type, p
 // path contains the names of the inline fields leading to t from the value being decoded, which tell its field apart.
 // seen contains the struct types already looked at, so that a struct inlined into itself is looked at once.
 func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string, seen []reflect.Type) bool {
-	if containsType(seen, t) {
+	if slices.Contains(seen, t) {
 		return false
 	}
-	// the full slice expression makes append copy the slice, which is shared with the caller.
-	seen = append(seen[:len(seen):len(seen)], t)
-	unmarshaler := reflect.TypeOf((*Unmarshaler)(nil)).Elem()
-	textUnmarshaler := reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	// slices.Clip makes append copy the slice, which is shared with the caller.
+	seen = append(slices.Clip(seen), t)
+	for field := range t.Fields() {
 		if len(field.PkgPath) > 0 {
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
@@ -428,7 +423,7 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 		} else {
 			ptr = reflect.PointerTo(fieldType)
 		}
-		if ptr.Implements(unmarshaler) || ptr.Implements(textUnmarshaler) {
+		if ptr.Implements(unmarshalerType) || ptr.Implements(textUnmarshalerType) {
 			return true
 		}
 		switch k := fieldType.Kind(); {
@@ -494,7 +489,7 @@ func (l *Lamenv) enterStruct(t reflect.Type, parts []string) func() {
 
 func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 	defer l.enterStruct(v.Type(), parts)()
-	for i := 0; i < v.NumField(); i++ {
+	for i := range v.NumField() {
 		field := v.Field(i)
 		fieldType := v.Type().Field(i)
 		if len(fieldType.PkgPath) > 0 {
@@ -524,8 +519,8 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 }
 
 var (
-	unmarshalerType     = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
-	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+	unmarshalerType     = reflect.TypeFor[Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
 // hasVariable returns false when no environment variable can be decoded into a value of the type t
@@ -586,8 +581,7 @@ func (l *Lamenv) inlineHasVariable(t reflect.Type, parts []string, checked map[r
 		checked = make(map[reflect.Type]bool)
 	}
 	checked[t] = true
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
+	for field := range t.Fields() {
 		if len(field.PkgPath) > 0 {
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
@@ -635,7 +629,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 			variables = append(variables, e)
 		}
 	}
-	sort.Strings(variables)
+	slices.Sort(variables)
 	// unresolved contains the variables for which the parser failed (usually because several keys are possible),
 	// associated to the error returned by the parser.
 	type unresolvedVariable struct {
@@ -666,7 +660,7 @@ func (l *Lamenv) decodeMap(v reflect.Value, parts []string) error {
 		keyVariables[keyString] = append(keyVariables[keyString], e)
 	}
 	// The keys are decoded in the order of their names, so a key is decoded before the ones whose name starts with it.
-	sort.Strings(keys)
+	slices.Sort(keys)
 	// readBy contains the variables read to decode the keys, associated to the key reading them.
 	readBy := make(map[string]string)
 	for _, keyString := range keys {
