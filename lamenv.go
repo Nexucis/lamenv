@@ -84,6 +84,7 @@ func (e *InvalidUnmarshalError) Error() string {
 // uppercased as the default key. Custom keys can be defined via the
 // "json", "yaml" and "mapstructure" name in the field tag.
 // The key is optional: a tag without a key, like `json:",omitempty"`, keeps the field name.
+// The spaces around an option are ignored.
 // If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
 // then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 // A field with the omitempty option is only decoded, and so a pointer only initialized,
@@ -182,6 +183,7 @@ func Unmarshal(object interface{}, parts []string) error {
 //     `(...) json|yaml|mapstructure:"[<key>][,<flag1>[,<flag2>]]" (...)`
 //
 // The key is optional and defaults to the name of the field.
+// The spaces around an option are ignored.
 // If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
 // then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 //
@@ -376,7 +378,7 @@ func parseFieldTag(field reflect.StructField, tagSupports []string) fieldTag {
 			result.name = values[0]
 		}
 		for _, option := range values[1:] {
-			switch option {
+			switch strings.TrimSpace(option) {
 			case inline, squash:
 				result.inline = true
 			case omitempty:
