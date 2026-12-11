@@ -399,8 +399,7 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
 		}
-		tags, ok := l.lookupTag(field.Tag)
-		if !ok || tags[0] == "-" || (!containStr(tags[1:], squash) && !containStr(tags[1:], inline)) {
+		if tag := l.fieldTag(field); tag.ignored || !tag.inline {
 			continue
 		}
 		fieldType := field.Type
@@ -488,28 +487,21 @@ func (l *Lamenv) decodeStruct(v reflect.Value, parts []string) error {
 			continue
 		}
 		l.fields[len(l.fields)-1] = fieldType.Name
-		var fieldName string
-		tags, ok := l.lookupTag(fieldType.Tag)
-		if ok {
-			fieldName = tags[0]
-			tags = tags[1:]
-			if fieldName == "-" {
-				continue
-			}
-			if containStr(tags, squash) || containStr(tags, inline) {
-				if err := l.decode(field, parts); err != nil {
-					return err
-				}
-				continue
-			}
-			if containStr(tags, omitempty) && !l.hasVariable(fieldType.Type, append(parts, fieldName), nil) {
-				// no environment variable can be decoded into the field, so it is left as it is.
-				continue
-			}
-		} else {
-			fieldName = fieldType.Name
+		tag := l.fieldTag(fieldType)
+		if tag.ignored {
+			continue
 		}
-		if err := l.decode(field, append(parts, fieldName)); err != nil {
+		if tag.inline {
+			if err := l.decode(field, parts); err != nil {
+				return err
+			}
+			continue
+		}
+		if tag.omitempty && !l.hasVariable(fieldType.Type, append(parts, tag.name), nil) {
+			// no environment variable can be decoded into the field, so it is left as it is.
+			continue
+		}
+		if err := l.decode(field, append(parts, tag.name)); err != nil {
 			return err
 		}
 	}
@@ -587,8 +579,7 @@ func (l *Lamenv) inlineHasVariable(t reflect.Type, parts []string, checked map[r
 			// like in the method decodeStruct, a field not exported is not decoded.
 			continue
 		}
-		tags, ok := l.lookupTag(field.Tag)
-		if !ok || tags[0] == "-" || (!containStr(tags[1:], squash) && !containStr(tags[1:], inline)) {
+		if tag := l.fieldTag(field); tag.ignored || !tag.inline {
 			continue
 		}
 		if l.hasVariable(field.Type, parts, checked) {

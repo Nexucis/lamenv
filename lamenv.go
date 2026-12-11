@@ -83,7 +83,9 @@ func (e *InvalidUnmarshalError) Error() string {
 // upper case first letter), and are unmarshalled using the field name
 // uppercased as the default key. Custom keys can be defined via the
 // "json", "yaml" and "mapstructure" name in the field tag.
-// If multiple tag name are defined, "json" is considered at first, then "yaml" and finally "mapstructure".
+// The key is optional: a tag without a key, like `json:",omitempty"`, keeps the field name.
+// If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
+// then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 // A field with the omitempty option is only decoded, and so a pointer only initialized,
 // when an environment variable can be decoded into it: a variable named after a string, a bool,
 // an integer (except a uintptr) or a float (or a value implementing encoding.TextUnmarshaler),
@@ -178,6 +180,10 @@ func Unmarshal(object interface{}, parts []string) error {
 // The field tag format accepted is:
 //
 //     `(...) json|yaml|mapstructure:"[<key>][,<flag1>[,<flag2>]]" (...)`
+//
+// The key is optional and defaults to the name of the field.
+// If multiple tags are defined, they are considered in the order of the supported tags: by default "yaml" first,
+// then "json", then "mapstructure", and then the ones added with AddTagSupport. OverrideTagSupport sets another list.
 //
 // The following flags are currently supported:
 //
@@ -321,8 +327,9 @@ func (l *Lamenv) OverrideTagSupport(tags ...string) *Lamenv {
 	return l
 }
 
-func (l *Lamenv) lookupTag(tag reflect.StructTag) ([]string, bool) {
-	return lookupTag(tag, l.tagSupports)
+// fieldTag is parseFieldTag with the tags supported by l.
+func (l *Lamenv) fieldTag(field reflect.StructField) fieldTag {
+	return parseFieldTag(field, l.tagSupports)
 }
 
 // contains returns true if at least one environment variable is named after the parts,
@@ -344,13 +351,41 @@ func lookupEnv(parts []string) (string, string, bool) {
 	return variable, value, ok
 }
 
-func lookupTag(tag reflect.StructTag, tagSupports []string) ([]string, bool) {
+// fieldTag is what the first supported tag of a struct field says about the field.
+type fieldTag struct {
+	name      string // the key given by the tag, or the name of the Go field when the tag gives none
+	ignored   bool   // the key is "-"
+	inline    bool   // the option inline or squash
+	omitempty bool   // the option omitempty
+}
+
+// parseFieldTag reads the first tag of tagSupports found on the field.
+// The key is the part before the first comma, and the options are the parts after it:
+// inline, squash and omitempty are only options there, never the key.
+func parseFieldTag(field reflect.StructField, tagSupports []string) fieldTag {
+	result := fieldTag{name: field.Name}
 	for _, tagSupport := range tagSupports {
-		if s, ok := tag.Lookup(tagSupport); ok {
-			return strings.Split(s, ","), ok
+		s, ok := field.Tag.Lookup(tagSupport)
+		if !ok {
+			continue
 		}
+		values := strings.Split(s, ",")
+		if values[0] == "-" {
+			result.ignored = true
+		} else if values[0] != "" {
+			result.name = values[0]
+		}
+		for _, option := range values[1:] {
+			switch option {
+			case inline, squash:
+				result.inline = true
+			case omitempty:
+				result.omitempty = true
+			}
+		}
+		break
 	}
-	return nil, false
+	return result
 }
 
 func buildEnvVariable(parts []string) string {
@@ -359,16 +394,6 @@ func buildEnvVariable(parts []string) string {
 		newParts[i] = strings.ToUpper(s)
 	}
 	return strings.Join(newParts, "_")
-}
-
-// containStr returns true if s is one element of series
-func containStr(series []string, s string) bool {
-	for _, str := range series {
-		if str == s {
-			return true
-		}
-	}
-	return false
 }
 
 // containsPrefix returns true if at least one environment variable starts with the parts followed by an underscore.
