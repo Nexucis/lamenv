@@ -68,3 +68,7 @@ The environment variable should look like this if you want to map it to this str
 MY_PREFIX_SLICE_0_A="first value"
 MY_PREFIX_SLICE_1_A="another value"
 ```
+
+### Marshal
+
+Marshal sets the variables in the environment of the current process, with `os.Setenv`. The processes it starts inherit them, and on Linux, other processes of the same user can read them in `/proc/<pid>/environ`: keep it in mind before marshaling a password.
