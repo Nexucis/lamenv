@@ -1,6 +1,7 @@
 package lamenv
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -82,7 +83,7 @@ func (b *ringBuilder) build(r *ring, t reflect.Type, inlined []reflect.Type) {
 		return
 	}
 	switch t.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if t.Elem().Kind() == reflect.Pointer {
 			// Like the method decode, only one pointer is followed: a pointer to a pointer is read like a leaf.
 			// It also stops the recursion on a pointer to itself, like "type P *P".
@@ -245,7 +246,7 @@ func isSliceIndex(part string) bool {
 // guessPrefix is a way to determinate what is the missing prefix key that would complete the parts in order to have a complete ring
 func guessPrefix(parts []string, r *ring) (string, error) {
 	if r.kind != root && r.kind != leaf {
-		return "", fmt.Errorf("unable to determinate the number of paths, ring is not the root or a leaf")
+		return "", errors.New("unable to determinate the number of paths, ring is not the root or a leaf")
 	}
 
 	if r.kind == leaf {
@@ -274,7 +275,7 @@ func bfs(parts []string, r *ring) (string, error) {
 	// So a ring is only treated twice.
 	treatments := make(map[*ring]int)
 	var result string
-	var paths uint64 = 0
+	var paths uint64
 	for len(nodes) > 0 {
 		current := nodes[0]
 		// Remove the first element of the file, since it is currently treated
@@ -347,7 +348,7 @@ func pathPossibility(parts []string, pos int, r *ring, result *uint64) {
 		parts:  parts,
 		counts: make(map[pathStart]uint64),
 	}
-	*result = *result + c.count(pos, r)
+	*result += c.count(pos, r)
 }
 
 // pathStart is a ring associated to the position in the parts where the ring has to match.

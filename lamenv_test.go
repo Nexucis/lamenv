@@ -3,7 +3,6 @@ package lamenv
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -29,12 +28,12 @@ var (
 type dummyString string
 
 func (s *dummyString) UnmarshalText(text []byte) error {
-	*s = dummyString(strings.Replace(string(text), "foo", "bar", -1))
+	*s = dummyString(strings.ReplaceAll(string(text), "foo", "bar"))
 	return nil
 }
 
 func (s *dummyString) MarshalText() ([]byte, error) {
-	return []byte(strings.Replace(string(*s), "bar", "foo", -1)), nil
+	return []byte(strings.ReplaceAll(string(*s), "bar", "foo")), nil
 }
 
 // valueString is a string implementing Unmarshaler: it is decoded from the variable <prefix>_VALUE,
@@ -1113,7 +1112,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				assert.ErrorContains(t, err, test.err)
 				return
 			}
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.result, test.config)
 		})
 	}
@@ -1128,11 +1127,11 @@ func TestUnmarshalRecursiveTypeAfterError(t *testing.T) {
 	t.Setenv("ERR_A_A_X", "1")
 	t.Setenv("REC_A_X", "2")
 	l := New()
-	assert.EqualError(t, l.Unmarshal(&concatNode{}, []string{"ERR"}),
+	require.EqualError(t, l.Unmarshal(&concatNode{}, []string{"ERR"}),
 		"the environment variables starting with ERR_A_A can be read through several fields of lamenv.concatNode: 'A.A' and 'AA'")
 	// the state of the decoding is restored after an error, so that the same Lamenv can decode the type again.
 	c := &concatNode{}
-	assert.NoError(t, l.Unmarshal(c, []string{"REC"}))
+	require.NoError(t, l.Unmarshal(c, []string{"REC"}))
 	assert.Equal(t, &concatNode{A: &concatNode{X: 2}}, c)
 }
 
@@ -1165,7 +1164,7 @@ func TestUnmarshalRecursiveTypeAfterPanic(t *testing.T) {
 	})
 	// the state of the decoding is restored after a panic, so that the same Lamenv can decode the type again.
 	list := &panickingList{}
-	assert.NoError(t, l.Unmarshal(list, []string{"REC"}))
+	require.NoError(t, l.Unmarshal(list, []string{"REC"}))
 	expected := &panickingList{
 		Value: panickingText{Value: "a"},
 		Next:  &panickingList{Value: panickingText{Value: "b"}},
@@ -2508,15 +2507,11 @@ func TestUnmarshal(t *testing.T) {
 		t.Run(test.title, func(t *testing.T) {
 			// set env
 			for k, v := range test.env {
-				_ = os.Setenv(k, v)
+				t.Setenv(k, v)
 			}
 			err := Unmarshal(test.config, test.parts)
-			assert.Nil(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.result, test.config)
-			// unset env
-			for k := range test.env {
-				_ = os.Unsetenv(k)
-			}
 		})
 	}
 }
@@ -2808,7 +2803,7 @@ func TestUnmarshalNumberRange(t *testing.T) {
 				assert.ErrorIs(t, err, test.err)
 				return
 			}
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.result, test.config)
 		})
 	}
@@ -3244,17 +3239,23 @@ func TestMarshal(t *testing.T) {
 	}
 	for _, test := range testSuite {
 		t.Run(test.title, func(t *testing.T) {
+			// t.Setenv restores each variable when the subtest ends; os.Unsetenv makes it absent until Marshal writes it.
+			for k := range test.result {
+				t.Setenv(k, "")
+				require.NoError(t, os.Unsetenv(k))
+			}
+			for _, e := range test.resultNotExist {
+				t.Setenv(e, "")
+				require.NoError(t, os.Unsetenv(e))
+			}
 			err := Marshal(test.conf, test.parts)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			for k, v := range test.result {
 				assert.Equal(t, v, os.Getenv(k))
 			}
 			for _, e := range test.resultNotExist {
 				_, ok := os.LookupEnv(e)
-				assert.False(t, ok, fmt.Sprintf("variable %s exists and it shouldn't", e))
-			}
-			for k := range test.result {
-				_ = os.Unsetenv(k)
+				assert.False(t, ok, "variable %s exists and it shouldn't", e)
 			}
 		})
 	}
@@ -3756,14 +3757,11 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				config := test.config()
 				err := Unmarshal(config, []string{"DET"})
 				if test.err != "" {
-					if !assert.EqualError(t, err, test.err) {
-						return
-					}
+					require.EqualError(t, err, test.err)
 					continue
 				}
-				if !assert.NoError(t, err) || !assert.Equal(t, test.result, config) {
-					return
-				}
+				require.NoError(t, err)
+				require.Equal(t, test.result, config)
 			}
 		})
 	}
@@ -3882,14 +3880,11 @@ func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) 
 				config := test.config()
 				err := unmarshalerLamenv.Unmarshal(config, []string{"SAME"})
 				if test.err != "" {
-					if !assert.EqualError(t, err, test.err) {
-						return
-					}
+					require.EqualError(t, err, test.err)
 					continue
 				}
-				if !assert.NoError(t, err) || !assert.Equal(t, test.result, config) {
-					return
-				}
+				require.NoError(t, err)
+				require.Equal(t, test.result, config)
 			}
 		})
 	}
@@ -3943,9 +3938,8 @@ func TestUnmarshalMapWithSharedVariableReadByUnmarshaler(t *testing.T) {
 			for i := 0; i < 50; i++ {
 				unmarshalerLamenv = New()
 				c := map[string]database{}
-				if !assert.NoError(t, unmarshalerLamenv.Unmarshal(&c, test.prefix)) || !assert.Equal(t, test.result, c) {
-					return
-				}
+				require.NoError(t, unmarshalerLamenv.Unmarshal(&c, test.prefix))
+				require.Equal(t, test.result, c)
 			}
 		})
 	}
@@ -4065,9 +4059,7 @@ func TestUnmarshalMapDropsTheVariablesReadByItsKeys(t *testing.T) {
 		M map[string]value `json:"m"`
 	}
 	l := New()
-	if !assert.NoError(t, l.Unmarshal(&c, []string{"DROP"})) {
-		return
-	}
+	require.NoError(t, l.Unmarshal(&c, []string{"DROP"}))
 	assert.Equal(t, map[string]value{
 		"k": {A: 1, N: map[string]inner{"j": {B: 2}}},
 		"l": {A: 3, N: map[string]inner{}},
@@ -4220,7 +4212,7 @@ func TestLamenv_UnmarshalSeveralTimes(t *testing.T) {
 	l := New()
 	for i := 1; i <= 2; i++ {
 		c := map[string]value{}
-		assert.NoError(t, l.Unmarshal(&c, []string{"TWICE"}))
+		require.NoError(t, l.Unmarshal(&c, []string{"TWICE"}))
 		// Before the fix, the second call didn't see the variable, since the first call read it.
 		assert.Equal(t, map[string]value{"k": {X: 1}}, c, "call %d", i)
 		// The call drops the list of the variables not read when it ends.
@@ -4235,7 +4227,7 @@ func TestLamenv_UnmarshalVariableSetAfterNew(t *testing.T) {
 	c := map[string]struct {
 		X int `json:"x"`
 	}{}
-	assert.NoError(t, l.Unmarshal(&c, []string{"LATE"}))
+	require.NoError(t, l.Unmarshal(&c, []string{"LATE"}))
 	assert.Equal(t, 1, c["k"].X)
 }
 
@@ -4267,7 +4259,7 @@ func TestLamenv_UnmarshalFromUnmarshaler(t *testing.T) {
 	t.Setenv("REENTRANT_R_VALUE", "v")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
 	assert.Equal(t, 1, v.MA.X)
 	assert.Equal(t, "v", v.R.N.Value)
 	// The call made by reentrantField goes on with the variables not read yet,
@@ -4284,7 +4276,7 @@ func TestLamenv_UnmarshalFromUnmarshalerKeepsItsReads(t *testing.T) {
 	t.Setenv("REENTRANT_M_B_VALUE", "2")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
 	assert.Equal(t, "2", v.R.N.Value)
 	// The variable read by the call made by reentrantField is read for the call in progress too,
 	// so the map doesn't read REENTRANT_M_B_VALUE again for a key b_value.
@@ -4311,7 +4303,7 @@ func TestLamenv_UnmarshalFromUnmarshalerSkipsTheReadsBeforeIt(t *testing.T) {
 	t.Setenv("REENTRANT_M_B", "2")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
 	assert.Equal(t, 1, v.MA.X)
 	// The map decoded by the call made by reentrantMapField doesn't see REENTRANT_M_A_X, read by the field m_a before.
 	assert.Equal(t, map[string]int{"b": 2}, v.R.M)
@@ -4339,7 +4331,7 @@ func TestLamenv_UnmarshalFromTextUnmarshaler(t *testing.T) {
 	t.Setenv("REENTRANT_T", "any")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"REENTRANT"}))
 	assert.Equal(t, 1, v.NA.X)
 	// Like a call made by a type implementing Unmarshaler, it goes on with the variables not read yet.
 	assert.Equal(t, map[string]int{"b": 2}, v.T.M)
@@ -4371,7 +4363,7 @@ func TestLamenv_UnmarshalFromUnmarshalerWithACopy(t *testing.T) {
 	t.Setenv("COPY_M_B", "2")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
 	assert.Equal(t, 1, v.MA.X)
 	// Unlike the same Lamenv (see TestLamenv_UnmarshalFromUnmarshalerSkipsTheReadsBeforeIt), a copy is another Lamenv,
 	// even when it's made during the call: its map sees COPY_M_A_X, read by the field m_a before.
@@ -4385,13 +4377,13 @@ func TestLamenv_UnmarshalWithACopyKeptAfterTheCall(t *testing.T) {
 	t.Setenv("COPY_M_A", "1")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"COPY"}))
 	assert.Equal(t, map[string]int{"a": 1}, v.C.M)
 	// Like a new Lamenv, the copy made during the call starts its next call with every variable set:
 	// COPY_M_A, read during the call, and COPY_M_B, set after it.
 	t.Setenv("COPY_M_B", "2")
 	m := map[string]int{}
-	assert.NoError(t, copiedLamenv.Unmarshal(&m, []string{"COPY", "M"}))
+	require.NoError(t, copiedLamenv.Unmarshal(&m, []string{"COPY", "M"}))
 	assert.Equal(t, map[string]int{"a": 1, "b": 2}, m)
 }
 
@@ -4415,14 +4407,14 @@ func TestLamenv_UnmarshalAfterPuttingBackACopy(t *testing.T) {
 	t.Setenv("RESTORE_M_A", "1")
 	reentrantLamenv = New()
 	var v value
-	assert.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"RESTORE"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&v, []string{"RESTORE"}))
 	assert.Equal(t, map[string]int{"a": 1}, v.M)
 	// A copy made during a call, put back into the Lamenv once the call has ended, doesn't bring the call back:
 	// the next call starts with every variable set, RESTORE_M_A, read during the call, and RESTORE_M_B, set after it.
 	*reentrantLamenv = savedLamenv
 	t.Setenv("RESTORE_M_B", "2")
 	m := map[string]int{}
-	assert.NoError(t, reentrantLamenv.Unmarshal(&m, []string{"RESTORE", "M"}))
+	require.NoError(t, reentrantLamenv.Unmarshal(&m, []string{"RESTORE", "M"}))
 	assert.Equal(t, map[string]int{"a": 1, "b": 2}, m)
 	// and it drops the list of the variables not read when it ends.
 	assert.Nil(t, reentrantLamenv.env)
@@ -4448,7 +4440,7 @@ func TestLamenv_UnmarshalAfterPanic(t *testing.T) {
 	// The panic ended the call after the map read PANIC_M_K,
 	// so the next call starts again with every variable as not read.
 	m := map[string]int{}
-	assert.NoError(t, l.Unmarshal(&m, []string{"PANIC", "M"}))
+	require.NoError(t, l.Unmarshal(&m, []string{"PANIC", "M"}))
 	assert.Equal(t, map[string]int{"k": 1}, m)
 }
 
@@ -4548,8 +4540,8 @@ func TestLamenv_UnmarshalInvalidObjectFromUnmarshaler(t *testing.T) {
 	}
 	err := reentrantLamenv.Unmarshal(&v, []string{"INVALID"})
 	var invalid *InvalidUnmarshalError
-	require.True(t, errors.As(err, &invalid))
-	assert.EqualError(t, err, "lamenv: Unmarshal(nil)")
+	require.ErrorAs(t, err, &invalid)
+	require.EqualError(t, err, "lamenv: Unmarshal(nil)")
 	// The failed nested call leaves the state of the Lamenv alone: the next call decodes as usual.
 	var s struct{ A string }
 	require.NoError(t, reentrantLamenv.Unmarshal(&s, []string{"INVALID"}))

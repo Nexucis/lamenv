@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNew(t *testing.T) {
@@ -473,7 +474,7 @@ func TestPathPossibility(t *testing.T) {
 
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
-			var r uint64 = 0
+			var r uint64
 			pathPossibility(strings.Split(test.part, "_"), 0, test.r, &r)
 			assert.Equal(t, test.result, r)
 		})
@@ -542,7 +543,7 @@ func TestGuessPrefixThroughSharedRings(t *testing.T) {
 	r := &ring{kind: root, children: children}
 	// Before the fix, the search went through every path, and guessPrefix never returned.
 	prefix, err := guessPrefix([]string{"K", "Y"}, r)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Empty(t, prefix)
 	// The field Z is only reached through shared rings, and it is still found through several paths.
 	_, err = guessPrefix([]string{"K", "Z"}, r)
@@ -839,7 +840,7 @@ func TestGuessPrefix(t *testing.T) {
 				assert.EqualError(t, err, test.err)
 				return
 			}
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.result, prefix)
 		})
 	}
@@ -1006,7 +1007,7 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 				assert.EqualError(t, err, test.err)
 				return
 			}
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, test.result, prefix)
 		})
 	}
