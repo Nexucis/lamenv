@@ -72,7 +72,7 @@ func (e *InvalidUnmarshalError) Error() string {
 // and for a self-referencing type (see below).
 // The object must be a non-nil pointer or a non-nil map, otherwise an *InvalidUnmarshalError is returned.
 // A map passed by value is filled in place. When a method UnmarshalEnv or UnmarshalText of its type replaces the map,
-// like *m = out, the map passed in is emptied, then given the entries of the new map (none for a nil map),
+// like *m = out, the map passed in is emptied (a NaN key too), then given the entries of the new map (none for a nil map),
 // also when the method returns an error.
 // The parts can be used to inject a prefix of the environment variable
 //
@@ -336,9 +336,8 @@ func replaceEntries(m, from reflect.Value) {
 	if m.Pointer() == from.Pointer() {
 		return
 	}
-	for _, key := range m.MapKeys() {
-		m.SetMapIndex(key, reflect.Value{})
-	}
+	// Clear, since a key that isn't equal to itself, like a NaN, can't be deleted one by one.
+	m.Clear()
 	iter := from.MapRange()
 	for iter.Next() {
 		m.SetMapIndex(iter.Key(), iter.Value())
