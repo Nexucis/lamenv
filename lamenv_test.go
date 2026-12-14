@@ -4615,6 +4615,41 @@ func TestUnmarshalMapByValue(t *testing.T) {
 	}
 }
 
+// floatMapReplacedByUnmarshalEnv is a map with float keys whose method UnmarshalEnv, with a pointer receiver, puts a new
+// map in its place.
+type floatMapReplacedByUnmarshalEnv map[float64]string
+
+func (m *floatMapReplacedByUnmarshalEnv) UnmarshalEnv([]string) error {
+	*m = floatMapReplacedByUnmarshalEnv{1: "new"}
+	return nil
+}
+
+// floatMapFilledByUnmarshalEnv is a map with float keys whose method UnmarshalEnv, with a value receiver, fills the map
+// in place. The decoding can't fill a map with float keys by itself: it only decodes a map with string keys.
+type floatMapFilledByUnmarshalEnv map[float64]string
+
+func (m floatMapFilledByUnmarshalEnv) UnmarshalEnv([]string) error {
+	m[1] = "a"
+	m[2] = "b"
+	return nil
+}
+
+func TestUnmarshalMapByValueWithNaNKey(t *testing.T) {
+	t.Run("replaced", func(t *testing.T) {
+		m := floatMapReplacedByUnmarshalEnv{math.NaN(): "stale"}
+		require.NoError(t, Unmarshal(m, []string{"NANREPLACED"}))
+		assert.Len(t, m, 1)
+		assert.Equal(t, "new", m[1])
+	})
+	t.Run("filled in place", func(t *testing.T) {
+		m := floatMapFilledByUnmarshalEnv{math.NaN(): "kept"}
+		require.NoError(t, Unmarshal(m, []string{"NANINPLACE"}))
+		assert.Len(t, m, 3)
+		assert.Equal(t, "a", m[1])
+		assert.Equal(t, "b", m[2])
+	})
+}
+
 func TestMarshalNil(t *testing.T) {
 	// NIL is unset during the test, and set back as it was after it.
 	t.Setenv("NIL", "")
