@@ -20,22 +20,27 @@ const (
 var durationType = reflect.TypeFor[time.Duration]()
 
 func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
+	// stopRecursion also stops a chain of pointers coming back to a type already in it, like "type P *P",
+	// whose pointers the loop below would allocate forever.
 	if stop, err := l.stopRecursion(conf.Type(), parts); stop || err != nil {
 		return err
 	}
 	v := conf
 	// ptr will be used to try if the value is implementing the interface Unmarshaler.
 	// if it's the case then, the implementation of the interface has the priority.
-	ptr := conf
-	if v.Kind() == reflect.Pointer {
+	// Every pointer of a chain is followed, like a ***int: ptr is the last one, and v the value it points to.
+	var ptr reflect.Value
+	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			// if the pointer is not initialized, then accessing to its element will return `reflect.invalid`
 			// So we have to create a new instance of the pointer first
 			v.Set(reflect.New(v.Type().Elem()))
-			ptr = v
 		}
+		ptr = v
 		v = v.Elem()
-	} else {
+	}
+	if !ptr.IsValid() {
+		// the value isn't a pointer, so the interfaces are tested on a pointer to a copy of it.
 		ptr = reflect.New(v.Type())
 		ptr.Elem().Set(v)
 	}
@@ -83,10 +88,31 @@ func (l *Lamenv) decode(conf reflect.Value, parts []string) error {
 			return l.decodeNative(v, input)
 		}
 	}
-	// The method decodeNative doesn't decode the other kinds, like an interface, a complex, or a pointer pointed to
-	// by another one, since only one pointer is followed. So the variable named after the parts is not read:
-	// it can then be read to decode another key of a map.
+	// The method decodeNative doesn't decode the other kinds, like an interface or a complex.
+	// So the variable named after the parts is not read: it can then be read to decode another key of a map.
 	return nil
+}
+
+// pointedType follows the chain of pointers starting at t, the way the method decode does: every pointer is followed,
+// like a ***int. It is the one place that walks a chain of pointer types, so that the parser and the decode helpers
+// end it where decode does.
+// elem is the first type of the chain that isn't a pointer. last is the last pointer type of the chain, the one decode
+// tests for the interfaces Unmarshaler and encoding.TextUnmarshaler, or reflect.PointerTo(t) when t isn't a pointer.
+// ok is false when the chain comes back to a type already in it, like "type P *P" or "type A *B; type B *A":
+// it never ends with a value, so nothing is read into it.
+func pointedType(t reflect.Type) (elem reflect.Type, last reflect.Type, ok bool) {
+	if t.Kind() != reflect.Pointer {
+		return t, reflect.PointerTo(t), true
+	}
+	var chain []reflect.Type
+	for t.Kind() == reflect.Pointer {
+		if slices.Contains(chain, t) {
+			return nil, nil, false
+		}
+		chain = append(chain, t)
+		t = t.Elem()
+	}
+	return t, chain[len(chain)-1], true
 }
 
 // isNativeKind returns true for the kinds that the method decodeNative reads from one environment variable:
@@ -334,7 +360,8 @@ func (l *Lamenv) fieldPath(d *structDecoding, inlineFields ...string) string {
 }
 
 // stopRecursion reports whether decoding a value of type t must be stopped,
-// because t is a struct (or a pointer to a struct) already being decoded higher in the tree.
+// because t is a struct (or a chain of pointers to a struct) already being decoded higher in the tree,
+// or a chain of pointers coming back to a type already in it, like "type P *P", into which nothing can be read.
 // It prevents an infinite recursion on a self-referencing type, like a linked list or a tree.
 // Decoding such a type again is only useful when it consumes at least one more part (i.e. it is not inlined into itself)
 // and when an environment variable can be read into it: a variable starting with the given parts followed by an underscore,
@@ -345,12 +372,11 @@ func (l *Lamenv) fieldPath(d *structDecoding, inlineFields ...string) string {
 // The parts are only decoded through the first one, otherwise the number of decodings could grow exponentially.
 // It returns an error if an environment variable was read through the first one, since it can be read through the others.
 func (l *Lamenv) stopRecursion(t reflect.Type, parts []string) (bool, error) {
-	// like the method decode, the pointer itself is tested for the interfaces, and only one pointer is followed.
-	ptr := t
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	} else {
-		ptr = reflect.PointerTo(t)
+	// like the method decode, every pointer is followed, and the last one is tested for the interfaces.
+	t, ptr, ok := pointedType(t)
+	if !ok {
+		// the chain never ends with a value: nothing is read into it, and none of its pointers is allocated.
+		return true, nil
 	}
 	d, ok := l.decoding[t]
 	if !ok {
@@ -417,13 +443,11 @@ func (l *Lamenv) readsOwnVariable(t reflect.Type, parts []string, path []string,
 		if tag := l.fieldTag(field); tag.ignored || !tag.inline {
 			continue
 		}
-		fieldType := field.Type
-		// like the method decode, the pointer itself is tested for the interfaces, and only one pointer is followed.
-		ptr := fieldType
-		if fieldType.Kind() == reflect.Pointer {
-			fieldType = fieldType.Elem()
-		} else {
-			ptr = reflect.PointerTo(fieldType)
+		// like the method decode, every pointer is followed, and the last one is tested for the interfaces.
+		fieldType, ptr, ok := pointedType(field.Type)
+		if !ok {
+			// the method stopRecursion stops a chain of pointers coming back to a type already in it.
+			continue
 		}
 		if ptr.Implements(unmarshalerType) || ptr.Implements(textUnmarshalerType) {
 			return true
@@ -539,16 +563,16 @@ var (
 //
 // For a struct or a map, the variable of another field can start with the parts, like PROXY_MODE for the field PROXY.
 // hasVariable then returns true, while nothing is decoded into the value.
-// Like in the method decode, a pointer is tested for the interfaces, then considered like the type it points to:
-// only one pointer is followed. A named pointer type has no method, even when the type it points to has some.
+// Like in the method decode, every pointer of a chain is followed: the last one is tested for the interfaces,
+// then the chain is considered like the type it ends with. A named pointer type has no method, even when the type
+// it points to has some. Nothing is decoded into a chain of pointers coming back to a type already in it,
+// like "type P *P".
 // checked contains the struct types whose inline fields are already checked, so that a struct inlined into itself
 // is checked once. It can be nil.
 func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect.Type]bool) bool {
-	ptr := t
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	} else {
-		ptr = reflect.PointerTo(t)
+	t, ptr, ok := pointedType(t)
+	if !ok {
+		return false
 	}
 	// the interfaces come first, like in the method decode.
 	switch {
@@ -570,7 +594,7 @@ func (l *Lamenv) hasVariable(t reflect.Type, parts []string, checked map[reflect
 		_, _, exist := lookupEnv(parts)
 		return exist
 	}
-	// The method decodeNative decodes no other kind, like an interface, a complex or a pointer to a pointer.
+	// The method decodeNative decodes no other kind, like an interface or a complex.
 	return false
 }
 

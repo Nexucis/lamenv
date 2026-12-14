@@ -80,6 +80,7 @@ func (e *UnsupportedValueError) Error() string {
 // Unmarshal is looking at the object to guess which environment variable is matching.
 //
 // Maps and pointers (to a struct, string, int, etc) are accepted as object.
+// Every pointer of a chain is followed: a **int is read like an int, and each nil pointer of the chain is allocated.
 // A nil pointer within a struct is initialized, even when no environment variable is decoded into it,
 // except for a field with the omitempty option when no variable is found for it,
 // and for a self-referencing type (see below).
@@ -164,6 +165,8 @@ func (e *UnsupportedValueError) Error() string {
 // These prefixes are only compared within one value of the type, including the values of the type nested in it:
 // if the fields "a" and "a_a" of another struct both hold a value of the type,
 // A_A is decoded through "a.a" and through "a_a", without error.
+// A pointer type whose chain of pointers comes back to a type already in it, like "type P *P", never ends with a value:
+// it is never decoded, so none of its pointers is allocated, and a map of it gets no key.
 // This function decodes with a new Lamenv, created for each call. A type implementing Unmarshaler or
 // encoding.TextUnmarshaler can call the method Unmarshal of the Lamenv decoding it, if it can reach it,
 // like a Lamenv returned by New and kept in a package variable. The struct types being decoded by the call
@@ -193,8 +196,12 @@ func Unmarshal(object any, parts []string) error {
 // It uses an exponent only when its absolute value is below 1e-6 or at least 1e21, like 0.5, 1000000 or 1e-07.
 // An array is written like a slice: each element with its index, like APP_HOSTS_0,
 // or APP_HOSTS_0_NAME for an array of struct.
-// Nothing is written for the kinds Unmarshal doesn't read: a complex, a chan, a func, an interface, a uintptr,
-// an unsafe pointer, or a pointer to a pointer. Marshal returns no error for them.
+// Every pointer of a chain is followed, like Unmarshal does: a **int writes the int it ends with,
+// and a nil pointer on the way writes nothing.
+// The omitempty option only checks the first pointer: a **T pointing to a non-nil *T is written even when the value
+// it ends with is zero.
+// Nothing is written for the kinds Unmarshal doesn't read: a complex, a chan, a func, an interface, a uintptr
+// or an unsafe pointer. Marshal returns no error for them.
 // A value that refers to itself, through a pointer, a map or a slice, returns an *UnsupportedValueError.
 // A value reached twice by two paths, like a pointer held by two fields, is written twice.
 // The variables written before an error, a cycle included, stay set.

@@ -35,6 +35,7 @@ func enter(v reflect.Value, seen map[cycleKey]struct{}) (func(), error) {
 }
 
 // encode writes value. seen holds the pointers, maps and slices on the path from the object down to value.
+// It follows every pointer of a chain, like a **int, and writes the value the chain ends with.
 func (l *Lamenv) encode(value reflect.Value, parts []string, seen map[cycleKey]struct{}) error {
 	v := value
 	// ptr will be used to try if the value is implementing the interface Marshaler.
@@ -49,6 +50,12 @@ func (l *Lamenv) encode(value reflect.Value, parts []string, seen map[cycleKey]s
 			return err
 		}
 		defer leave()
+		if v.Elem().Kind() == reflect.Pointer {
+			// Like the method decode, every pointer of a chain is followed, and the last one is tested for the
+			// interfaces. v is in seen, so a chain of values coming back to v, like p = &p, returns an
+			// *UnsupportedValueError, and a nil pointer on the way writes nothing.
+			return l.encode(v.Elem(), parts, seen)
+		}
 		v = v.Elem()
 	} else {
 		ptr = reflect.New(v.Type())
