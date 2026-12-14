@@ -290,7 +290,10 @@ func New() *Lamenv {
 // Lamenv, goes on with the call in progress: the variables read before it, or by it, are not read again by a map.
 // A copy of the Lamenv isn't the same Lamenv, even when it's made during the call: its calls start like the calls
 // of a new one.
+// The parts slice is only read: its array is never written, whatever its capacity.
 func (l *Lamenv) Unmarshal(object any, parts []string) error {
+	// Clipped, so appending a field name can't write into the array of the caller's parts.
+	parts = slices.Clip(parts)
 	// The object is checked before a call starts, so an invalid object returns without reading the environment.
 	rv := reflect.ValueOf(object)
 	if !rv.IsValid() || (rv.Kind() != reflect.Pointer && rv.Kind() != reflect.Map) || rv.IsNil() {
@@ -365,7 +368,10 @@ func environ() map[string]bool {
 // Marshal writes the object as environment variables. A nil object or a nil pointer writes nothing.
 // It works like the function Marshal, with the tags supported by l:
 // see [Marshal] for what is written and who can read the variables.
+// The parts slice is only read: its array is never written, whatever its capacity.
 func (l *Lamenv) Marshal(object any, parts []string) error {
+	// Clipped, so appending a field name can't write into the array of the caller's parts.
+	parts = slices.Clip(parts)
 	if object == nil {
 		return nil
 	}
@@ -374,15 +380,19 @@ func (l *Lamenv) Marshal(object any, parts []string) error {
 
 // AddTagSupport modify the current tag list supported by adding the one passed as a parameter.
 // If you prefer to override the default tag list supported by Lamenv, use the method OverrideTagSupport instead.
+// A copy of the Lamenv, like c := *l, keeps its own list of tags: adding tags to one of them doesn't change the other.
 func (l *Lamenv) AddTagSupport(tags ...string) *Lamenv {
-	l.tagSupports = append(l.tagSupports, tags...)
+	// Clipped, so a copy of l can't share the spare capacity of its tags.
+	l.tagSupports = append(slices.Clip(l.tagSupports), tags...)
 	return l
 }
 
 // OverrideTagSupport overrides the current tag list supported by the one passed as a parameter.
 // If you prefer to add new tag supported instead of overriding the current list, use the method AddTagSupport instead.
+// The tags are copied: the caller's slice is neither kept nor written.
 func (l *Lamenv) OverrideTagSupport(tags ...string) *Lamenv {
-	l.tagSupports = tags
+	// Cloned, so a later AddTagSupport can't write into the caller's array.
+	l.tagSupports = slices.Clone(tags)
 	return l
 }
 
