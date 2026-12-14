@@ -119,18 +119,49 @@ func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
 	return nil
 }
 
+// isZeroer is implemented by the types that decide by themselves if they are zero, like time.Time.
+type isZeroer interface {
+	IsZero() bool
+}
+
+var (
+	isZeroerType      = reflect.TypeOf((*isZeroer)(nil)).Elem()
+	marshalerType     = reflect.TypeOf((*Marshaler)(nil)).Elem()
+	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+)
+
+// isZero reports whether v is zero for the option omitempty: by its method IsZero when it has one,
+// else by its kind. After a panicking IsZero, a struct is checked by its exported fields, and an array
+// by its elements, even when encode writes it as a whole.
 func isZero(v reflect.Value) bool {
+	zero, ok, panicked := zeroByMethod(v)
+	if ok {
+		return zero
+	}
 	kind := v.Kind()
 	switch kind {
 	case reflect.String:
 		return len(v.String()) == 0
-	case reflect.Interface,
-		reflect.Ptr:
+	case reflect.Interface:
+		// An interface holding a nil pointer is zero, like the nil pointer.
+		return v.IsNil() || v.Elem().Kind() == reflect.Ptr && v.Elem().IsNil()
+	case reflect.Ptr:
 		return v.IsNil()
 	case reflect.Slice:
 		return v.Len() == 0
 	case reflect.Map:
 		return v.Len() == 0
+	case reflect.Array:
+		if !panicked && writtenWhole(v.Type()) {
+			// MarshalEnv or MarshalText writes the elements, with their unexported fields.
+			return v.IsZero()
+		}
+		for i := 0; i < v.Len(); i++ {
+			if !isZero(v.Index(i)) {
+				return false
+			}
+		}
+		return true
 	case reflect.Int,
 		reflect.Int8,
 		reflect.Int16,
@@ -151,6 +182,10 @@ func isZero(v reflect.Value) bool {
 		return !v.Bool()
 	case reflect.Struct:
 		vt := v.Type()
+		if !panicked && writtenWhole(vt) {
+			// MarshalEnv or MarshalText also writes the unexported fields, like the address in a netip.Addr.
+			return v.IsZero()
+		}
 		for i := 0; i < v.NumField(); i++ {
 			if len(vt.Field(i).PkgPath) > 0 {
 				continue // Private field
@@ -162,6 +197,59 @@ func isZero(v reflect.Value) bool {
 		return true
 	}
 	return false
+}
+
+// zeroByMethod returns what the method IsZero of v returns, with ok true, when v has one.
+// For an interface, it looks at the value the interface holds.
+// Like encode with MarshalEnv and MarshalText, it also looks at the methods of a pointer to v:
+// as encoding/json's omitzero does, it calls them on v when v is addressable, else on a copy.
+// ok is false for a nil pointer, without calling IsZero: a value method like time.Time.IsZero panics
+// when it's called through a nil pointer. panicked is true, with ok false, when IsZero panicked.
+func zeroByMethod(v reflect.Value) (zero, ok, panicked bool) {
+	if v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false, false, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() == reflect.Ptr && v.IsNil() {
+		return false, false, false
+	}
+	if !v.CanInterface() {
+		return false, false, false
+	}
+	if !v.Type().Implements(isZeroerType) {
+		if !reflect.PointerTo(v.Type()).Implements(isZeroerType) {
+			return false, false, false
+		}
+		if !v.CanAddr() {
+			addressable := reflect.New(v.Type()).Elem()
+			addressable.Set(v)
+			v = addressable
+		}
+		v = v.Addr()
+	}
+	z, implemented := v.Interface().(isZeroer)
+	if !implemented {
+		return false, false, false
+	}
+	// IsZero panics when it's promoted through an embedded nil pointer or nil interface, like in a struct
+	// embedding a nil *time.Time. As fmt does with a method String that panics, recover, so that the caller
+	// checks the value by its kind instead, a struct by its exported fields as master did: a MarshalText
+	// promoted through the same nil pointer would panic if the struct were kept for its unexported fields.
+	defer func() {
+		if recover() != nil {
+			zero, ok, panicked = false, false, true
+		}
+	}()
+	return z.IsZero(), true, false
+}
+
+// writtenWhole reports whether encode writes a value of type t as a whole, with the method MarshalEnv
+// or MarshalText of a pointer to it.
+func writtenWhole(t reflect.Type) bool {
+	pointer := reflect.PointerTo(t)
+	return pointer.Implements(marshalerType) || pointer.Implements(textMarshalerType)
 }
 
 func nativeToString(value reflect.Value) string {
