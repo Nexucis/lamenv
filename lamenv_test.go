@@ -5034,6 +5034,9 @@ func TestParseFieldTag(t *testing.T) {
 		{title: "inline and omitempty", tag: `json:",inline,omitempty"`, result: fieldTag{name: "Port", inline: true, omitempty: true}},
 		{title: "first tag found wins", tag: `yaml:"a" json:"b"`, result: fieldTag{name: "a"}},
 		{title: "first tag found wins even without a key", tag: `yaml:",omitempty" json:"b"`, result: fieldTag{name: "Port", omitempty: true}},
+		{title: "spaces before an option", tag: `mapstructure:"ptr_1,  omitempty"`, result: fieldTag{name: "ptr_1", omitempty: true}},
+		{title: "space before inline", tag: `mapstructure:"inner, inline"`, result: fieldTag{name: "inner", inline: true}},
+		{title: "spaces after an option", tag: `json:",inline ,omitempty "`, result: fieldTag{name: "Port", inline: true, omitempty: true}},
 	}
 	for _, test := range testSuites {
 		t.Run(test.title, func(t *testing.T) {
@@ -5041,4 +5044,68 @@ func TestParseFieldTag(t *testing.T) {
 			assert.Equal(t, test.result, parseFieldTag(field, defaultTagSupported))
 		})
 	}
+}
+
+func TestMarshalFieldTagOptionsWithSpaces(t *testing.T) {
+	t.Run("inline", func(t *testing.T) {
+		t.Setenv("SPACESM_A", "")
+		t.Setenv("SPACESM_INNER_A", "")
+		require.NoError(t, os.Unsetenv("SPACESM_A"))
+		require.NoError(t, os.Unsetenv("SPACESM_INNER_A"))
+		object := &struct {
+			Inner struct {
+				A string `mapstructure:"a"`
+			} `mapstructure:"inner, inline"`
+		}{}
+		object.Inner.A = "x"
+		require.NoError(t, Marshal(object, []string{"SPACESM"}))
+		assert.Equal(t, "x", os.Getenv("SPACESM_A"))
+		_, ok := os.LookupEnv("SPACESM_INNER_A")
+		assert.False(t, ok)
+	})
+	t.Run("omitempty", func(t *testing.T) {
+		t.Setenv("SPACESM_N", "")
+		require.NoError(t, os.Unsetenv("SPACESM_N"))
+		object := &struct {
+			N int `mapstructure:"n, omitempty"`
+		}{}
+		require.NoError(t, Marshal(object, []string{"SPACESM"}))
+		_, ok := os.LookupEnv("SPACESM_N")
+		assert.False(t, ok)
+	})
+}
+
+func TestUnmarshalMapFieldTagOptionsWithSpaces(t *testing.T) {
+	t.Setenv("SPACESMAP_M_K_A", "x")
+	type value struct {
+		Inner struct {
+			A string `mapstructure:"a"`
+		} `mapstructure:"inner, inline"`
+	}
+	var object struct {
+		M map[string]value `mapstructure:"m"`
+	}
+	require.NoError(t, Unmarshal(&object, []string{"SPACESMAP"}))
+	require.Contains(t, object.M, "k")
+	assert.Equal(t, "x", object.M["k"].Inner.A)
+}
+
+func TestUnmarshalFieldTagOptionsWithSpaces(t *testing.T) {
+	t.Run("omitempty", func(t *testing.T) {
+		var object struct {
+			P *struct{ X int } `mapstructure:"ptr_1,  omitempty"`
+		}
+		require.NoError(t, Unmarshal(&object, []string{"SPACES"}))
+		assert.Nil(t, object.P)
+	})
+	t.Run("inline", func(t *testing.T) {
+		t.Setenv("SPACES_A", "x")
+		var object struct {
+			Inner struct {
+				A string `mapstructure:"a"`
+			} `mapstructure:"inner, inline"`
+		}
+		require.NoError(t, Unmarshal(&object, []string{"SPACES"}))
+		assert.Equal(t, "x", object.Inner.A)
+	})
 }
