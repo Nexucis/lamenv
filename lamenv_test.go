@@ -462,6 +462,8 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	type selfSlice []selfSlice
 	// selfPointerSlice can only contain pointers to itself.
 	type selfPointerSlice []*selfPointerSlice
+	// selfPointerPointerSlice can only contain pointers to pointers to itself.
+	type selfPointerPointerSlice []**selfPointerPointerSlice
 	// namedTree reads the variable named after it through its inline field Name.
 	type namedTree struct {
 		Name     nodeName    `json:"name,inline"`
@@ -1040,13 +1042,14 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				M map[string]selfPointer `json:"m"`
 			}{},
 			env: map[string]string{
-				// only one pointer is followed, so the variable is read like a leaf.
+				// every pointer is followed, and the chain of a selfPointer comes back to itself without ending with a
+				// value: the parser gives it no path, so no key is found.
 				"REC_M_K": "1",
 			},
 			result: &struct {
 				M map[string]selfPointer `json:"m"`
 			}{
-				M: map[string]selfPointer{"k": new(selfPointer)},
+				M: map[string]selfPointer{},
 			},
 		},
 		{
@@ -1077,6 +1080,22 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 				M map[string]selfPointerSlice `json:"m"`
 			}{
 				M: map[string]selfPointerSlice{},
+			},
+		},
+		{
+			title: "map of a slice of pointers to pointers to itself",
+			config: &struct {
+				M map[string]selfPointerPointerSlice `json:"m"`
+			}{},
+			env: map[string]string{
+				// every pointer is followed, so a selfPointerPointerSlice contains itself:
+				// no variable can be decoded into it, so no key is found.
+				"REC_M_K_0": "1",
+			},
+			result: &struct {
+				M map[string]selfPointerPointerSlice `json:"m"`
+			}{
+				M: map[string]selfPointerPointerSlice{},
 			},
 		},
 		{
@@ -2449,24 +2468,37 @@ func TestUnmarshal(t *testing.T) {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
 				Any     *any                      `json:"any,omitempty"`
-				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
 			}{},
-			// decode reads nothing into these kinds, nor into a pointer to a pointer, so the pointers are left nil.
+			// decode reads nothing into these kinds, so the pointers are left nil.
 			env: map[string]string{
 				"PREFIX_MATCH_UINTPTR": "1",
 				"PREFIX_MATCH_COMPLEX": "1",
 				"PREFIX_MATCH_ANY":     "1",
-				"PREFIX_MATCH_POINTER": "1",
 				"PREFIX_MATCH_PROXY":   "1",
 			},
 			result: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
 				Any     *any                      `json:"any,omitempty"`
-				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
 			}{},
+		},
+		{
+			title: "omitempty reads a pointer to a pointer",
+			parts: []string{"PREFIX_MATCH"},
+			config: &struct {
+				Pointer **int `json:"pointer,omitempty"`
+			}{},
+			// decode follows every pointer, so the pointer to a pointer reads its variable, like the int it ends with.
+			env: map[string]string{
+				"PREFIX_MATCH_POINTER": "1",
+			},
+			result: &struct {
+				Pointer **int `json:"pointer,omitempty"`
+			}{
+				Pointer: new(new(1)),
+			},
 		},
 		{
 			title: "omitempty ignores a variable named after a value of a named pointer type",
@@ -3387,7 +3419,8 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 	type fOnly struct {
 		F int `json:"f"`
 	}
-	// The parser models the field F as a leaf, so DET_A_N_F can be the field F of the key "a_n", or N.F of the key "a".
+	// Every pointer is followed, so the parser models the field F as a leaf, like the int it ends with:
+	// DET_A_N_F can be the field F of the key "a_n", or N.F of the key "a".
 	type withPtrPtr struct {
 		N fOnly `json:"n"`
 		F **int `json:"f"`
@@ -3654,14 +3687,12 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			},
 		},
 		{
-			title:  "not read by a pointer to a pointer",
+			title:  "read by several keys through a pointer to a pointer",
 			config: func() any { return &map[string]withPtrPtr{} },
 			env:    leafEnv,
-			// decode allocates the pointer F, but only follows one pointer, so it doesn't decode the second one.
-			result: &map[string]withPtrPtr{
-				"a":   {N: fOnly{F: 3}, X: 2, F: new(*int)},
-				"a_n": {X: 1, F: new(*int)},
-			},
+			// decode follows every pointer of F, like for an int: the key "a" reads DET_A_N_F as N.F,
+			// and the key "a_n" reads it as F.
+			err: "the variable DET_A_N_F is read by several keys: 'a', 'a_n'",
 		},
 		{
 			title:  "not read by a func",
@@ -5400,18 +5431,17 @@ func TestMarshalArrayKinds(t *testing.T) {
 
 func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
 	one := 1
-	pOne := &one
 	up := unsafe.Pointer(&one) //nolint:gosec // G103: a set unsafe.Pointer for Marshal to skip, never dereferenced.
+	// A pointer to a pointer isn't one of them: every pointer is followed, see TestMarshalPointerToPointer.
 	object := struct {
 		C  complex128
 		Ch chan int
 		F  func()
 		I  any
 		U  uintptr
-		PP **int
 		UP unsafe.Pointer
-	}{C: 1 + 2i, Ch: make(chan int), F: func() {}, I: "x", U: 1, PP: &pOne, UP: up}
-	names := []string{"SKIP_C", "SKIP_CH", "SKIP_F", "SKIP_I", "SKIP_U", "SKIP_PP", "SKIP_UP"}
+	}{C: 1 + 2i, Ch: make(chan int), F: func() {}, I: "x", U: 1, UP: up}
+	names := []string{"SKIP_C", "SKIP_CH", "SKIP_F", "SKIP_I", "SKIP_U", "SKIP_UP"}
 	for _, name := range names {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
@@ -5894,6 +5924,187 @@ func TestMarshalSharedValueIsNotACycle(t *testing.T) {
 		t.Run(test.title, func(t *testing.T) {
 			// marshaledEnv requires no error.
 			assert.Equal(t, test.expected, marshaledEnv(t, test.object, "MSVC"))
+		})
+	}
+}
+
+func TestUnmarshalPointerToPointer(t *testing.T) {
+	tests := []struct {
+		title    string
+		env      map[string]string
+		object   any
+		expected any
+	}{
+		{
+			title:    "field pointing to a pointer",
+			env:      map[string]string{"PTP_P": "2"},
+			object:   &struct{ P **int }{},
+			expected: &struct{ P **int }{P: new(new(2))},
+		},
+		{
+			title:    "field of three pointers",
+			env:      map[string]string{"PTP_S": "text"},
+			object:   &struct{ S ***string }{},
+			expected: &struct{ S ***string }{S: new(new(new("text")))},
+		},
+		{
+			// new(**int) is &p, for var p **int.
+			title:    "object pointing to a pointer",
+			env:      map[string]string{"PTP": "3"},
+			object:   new(**int),
+			expected: new(new(new(3))),
+		},
+		{
+			title:    "map of pointers to a pointer",
+			env:      map[string]string{"PTP_LIMITS_CPU": "2"},
+			object:   &struct{ Limits map[string]**int }{},
+			expected: &struct{ Limits map[string]**int }{Limits: map[string]**int{"cpu": new(new(2))}},
+		},
+		{
+			// valueString reads PTP_U_VALUE, and not PTP_U: its value shows that its method UnmarshalEnv is called.
+			title:    "field pointing to a pointer to a type implementing Unmarshaler",
+			env:      map[string]string{"PTP_U_VALUE": "v"},
+			object:   &struct{ U **valueString }{},
+			expected: &struct{ U **valueString }{U: new(new(valueString("v")))},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			for name, value := range test.env {
+				t.Setenv(name, value)
+			}
+			require.NoError(t, Unmarshal(test.object, []string{"PTP"}))
+			assert.Equal(t, test.expected, test.object)
+		})
+	}
+}
+
+// mutualPointerA and mutualPointerB point to each other. Unlike selfPointer, they can't be declared in a function,
+// since a type declared in a function can't refer to a type declared after it.
+type (
+	mutualPointerA *mutualPointerB
+	mutualPointerB *mutualPointerA
+)
+
+func TestUnmarshalPointerToItself(t *testing.T) {
+	// selfPointer can only point to itself.
+	type selfPointer *selfPointer
+	tests := []struct {
+		title    string
+		env      map[string]string
+		object   any
+		expected any
+	}{
+		{
+			// nothing is read into S, and nothing is allocated for it.
+			title:    "field",
+			env:      map[string]string{"PTI_S": "1"},
+			object:   &struct{ S selfPointer }{},
+			expected: &struct{ S selfPointer }{},
+		},
+		{
+			// the parser gives no path to a selfPointer, so no key is found.
+			title:    "map",
+			env:      map[string]string{"PTI_K": "1"},
+			object:   &map[string]selfPointer{},
+			expected: &map[string]selfPointer{},
+		},
+		{
+			// like a missing index, an element that isn't decoded ends the slice.
+			title:    "slice",
+			env:      map[string]string{"PTI_L_0": "1"},
+			object:   &struct{ L []selfPointer }{},
+			expected: &struct{ L []selfPointer }{},
+		},
+		{
+			// the chain of a mutualPointerA comes back to it through a mutualPointerB: nothing is read into A.
+			title:    "field of mutual pointer types",
+			env:      map[string]string{"PTI_A": "1"},
+			object:   &struct{ A mutualPointerA }{},
+			expected: &struct{ A mutualPointerA }{},
+		},
+		{
+			title:    "map of mutual pointer types",
+			env:      map[string]string{"PTI_K": "1"},
+			object:   &map[string]mutualPointerA{},
+			expected: &map[string]mutualPointerA{},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			for name, value := range test.env {
+				t.Setenv(name, value)
+			}
+			require.NoError(t, Unmarshal(test.object, []string{"PTI"}))
+			assert.Equal(t, test.expected, test.object)
+		})
+	}
+}
+
+func TestMarshalPointerToPointer(t *testing.T) {
+	tests := []struct {
+		title    string
+		object   any
+		expected map[string]string
+	}{
+		{
+			title:    "field pointing to a pointer",
+			object:   struct{ P **int }{P: new(new(2))},
+			expected: map[string]string{"PTP_P": "2"},
+		},
+		{
+			// omitempty only omits a nil P. Marshal follows P, and writes nothing when it meets the nil pointer.
+			title: "field with omitempty pointing to a nil pointer",
+			object: struct {
+				P **int `json:"p,omitempty"`
+			}{P: new(*int)},
+			expected: map[string]string{},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			assert.Equal(t, test.expected, marshaledEnv(t, test.object, "PTP"))
+		})
+	}
+}
+
+func TestMarshalPointerToItself(t *testing.T) {
+	// selfPointer can only point to itself.
+	type selfPointer *selfPointer
+	var p selfPointer
+	p = &p
+	var a mutualPointerA
+	var b mutualPointerB
+	a = &b
+	b = &a
+	tests := []struct {
+		title   string
+		object  any
+		message string
+	}{
+		{
+			title:   "pointer",
+			object:  p,
+			message: "lamenv: unsupported value: encountered a cycle via lamenv.selfPointer",
+		},
+		{
+			title:   "field",
+			object:  struct{ S selfPointer }{S: p},
+			message: "lamenv: unsupported value: encountered a cycle via lamenv.selfPointer",
+		},
+		{
+			// a points to b, which points back to a.
+			title:   "mutual pointer types",
+			object:  a,
+			message: "lamenv: unsupported value: encountered a cycle via lamenv.mutualPointerA",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			err := Marshal(test.object, []string{"PTI"})
+			var unsupported *UnsupportedValueError
+			require.ErrorAs(t, err, &unsupported)
+			assert.Equal(t, test.message, err.Error())
 		})
 	}
 }
