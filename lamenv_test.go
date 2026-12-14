@@ -4657,3 +4657,199 @@ func TestMarshalFloat(t *testing.T) {
 		})
 	}
 }
+
+// sparePrefix returns the parts {first} in a slice with room left. Every append of the library to it would share
+// the array of the caller, whatever the growth strategy of append is.
+func sparePrefix(first string) []string {
+	parts := make([]string, 1, 32)
+	parts[0] = first
+	return parts
+}
+
+// keepingUnmarshaler is an Unmarshaler that keeps the parts it gets.
+type keepingUnmarshaler struct {
+	X     string `json:"x"`
+	parts []string
+}
+
+func (k *keepingUnmarshaler) UnmarshalEnv(parts []string) error {
+	k.parts = parts
+	return nil
+}
+
+// changingUnmarshaler is an Unmarshaler that changes the parts it gets.
+type changingUnmarshaler struct{}
+
+func (changingUnmarshaler) UnmarshalEnv(parts []string) error {
+	parts[2] = "z"
+	return nil
+}
+
+// keepingMarshaler is a Marshaler that appends the parts it gets to the list it points to.
+type keepingMarshaler struct {
+	into *[][]string
+}
+
+func (k keepingMarshaler) MarshalEnv(parts []string) error {
+	*k.into = append(*k.into, parts)
+	return nil
+}
+
+// changingMarshaler is a Marshaler that changes the parts it gets.
+type changingMarshaler struct{}
+
+func (changingMarshaler) MarshalEnv(parts []string) error {
+	parts[2] = "z"
+	return nil
+}
+
+func TestUnmarshalerKeepsItsParts(t *testing.T) {
+	t.Run("struct field", func(t *testing.T) {
+		var object struct {
+			A struct {
+				B struct {
+					K   keepingUnmarshaler `json:"k"`
+					Two string             `json:"two"`
+				} `json:"b"`
+			} `json:"a"`
+		}
+		require.NoError(t, Unmarshal(&object, sparePrefix("KEEP")))
+		assert.Equal(t, []string{"KEEP", "a", "b", "k"}, object.A.B.K.parts)
+	})
+	t.Run("slice element", func(t *testing.T) {
+		t.Setenv("KEEPS_S_0_X", "a")
+		t.Setenv("KEEPS_S_1_X", "b")
+		t.Setenv("KEEPS_S_2_X", "c")
+		var object struct {
+			S []keepingUnmarshaler `json:"s"`
+		}
+		require.NoError(t, Unmarshal(&object, sparePrefix("KEEPS")))
+		require.Len(t, object.S, 3)
+		for i, element := range object.S {
+			assert.Equal(t, []string{"KEEPS", "s", strconv.Itoa(i)}, element.parts)
+		}
+	})
+	t.Run("map key", func(t *testing.T) {
+		t.Setenv("KEEPM_M_ALPHA_X", "1")
+		t.Setenv("KEEPM_M_BETA_X", "2")
+		var object struct {
+			M map[string]keepingUnmarshaler `json:"m"`
+		}
+		require.NoError(t, Unmarshal(&object, sparePrefix("KEEPM")))
+		require.Len(t, object.M, 2)
+		for key, element := range object.M {
+			assert.Equal(t, []string{"KEEPM", "m", key}, element.parts)
+		}
+	})
+	t.Run("object of the call", func(t *testing.T) {
+		parts := sparePrefix("KEEPT")
+		var object keepingUnmarshaler
+		require.NoError(t, Unmarshal(&object, parts))
+		assert.Equal(t, []string{"KEEPT"}, object.parts)
+		// the method got a copy, not the caller's slice
+		assert.NotSame(t, &parts[0], &object.parts[0])
+	})
+}
+
+func TestUnmarshalerChangingItsPartsKeepsTheNextFields(t *testing.T) {
+	t.Setenv("CHGU_A_B_TWO", "right")
+	t.Setenv("CHGU_A_Z_TWO", "wrong")
+	var object struct {
+		A struct {
+			B struct {
+				K   changingUnmarshaler `json:"k"`
+				Two string              `json:"two"`
+			} `json:"b"`
+		} `json:"a"`
+	}
+	require.NoError(t, Unmarshal(&object, sparePrefix("CHGU")))
+	assert.Equal(t, "right", object.A.B.Two)
+}
+
+func TestUnmarshalerChangingItsPartsKeepsTheCallerParts(t *testing.T) {
+	parts := sparePrefix("TOP")
+	parts = append(parts, "x", "y")
+	require.NoError(t, Unmarshal(&changingUnmarshaler{}, parts))
+	assert.Equal(t, []string{"TOP", "x", "y"}, parts)
+}
+
+func TestMarshalerKeepsItsParts(t *testing.T) {
+	t.Run("struct field", func(t *testing.T) {
+		t.Setenv("KEEP_A_B_TWO", "")
+		var got [][]string
+		var object struct {
+			A struct {
+				B struct {
+					K   keepingMarshaler `json:"k"`
+					Two string           `json:"two"`
+				} `json:"b"`
+			} `json:"a"`
+		}
+		object.A.B.K.into = &got
+		require.NoError(t, Marshal(&object, sparePrefix("KEEP")))
+		assert.Equal(t, [][]string{{"KEEP", "a", "b", "k"}}, got)
+	})
+	t.Run("slice element and map key", func(t *testing.T) {
+		var got [][]string
+		object := struct {
+			S []keepingMarshaler          `json:"s"`
+			M map[string]keepingMarshaler `json:"m"`
+		}{
+			S: []keepingMarshaler{{into: &got}, {into: &got}},
+			M: map[string]keepingMarshaler{"alpha": {into: &got}, "beta": {into: &got}},
+		}
+		require.NoError(t, Marshal(&object, sparePrefix("KEEPSM")))
+		assert.ElementsMatch(t, [][]string{
+			{"KEEPSM", "s", "0"},
+			{"KEEPSM", "s", "1"},
+			{"KEEPSM", "m", "alpha"},
+			{"KEEPSM", "m", "beta"},
+		}, got)
+	})
+}
+
+func TestMarshalerChangingItsPartsKeepsTheNextFields(t *testing.T) {
+	t.Setenv("CHGM_A_B_TWO", "")
+	t.Setenv("CHGM_A_Z_TWO", "")
+	var object struct {
+		A struct {
+			B struct {
+				K   changingMarshaler `json:"k"`
+				Two string            `json:"two"`
+			} `json:"b"`
+		} `json:"a"`
+	}
+	object.A.B.Two = "v"
+	require.NoError(t, Marshal(&object, sparePrefix("CHGM")))
+	assert.Equal(t, "v", os.Getenv("CHGM_A_B_TWO"))
+	assert.Empty(t, os.Getenv("CHGM_A_Z_TWO"))
+}
+
+func TestMarshalerChangingItsPartsKeepsTheCallerParts(t *testing.T) {
+	parts := sparePrefix("TOP")
+	parts = append(parts, "x", "y")
+	require.NoError(t, Marshal(changingMarshaler{}, parts))
+	assert.Equal(t, []string{"TOP", "x", "y"}, parts)
+}
+
+// A nil slice of parts stays nil and an empty one stays empty, as in the call to the method.
+func TestMethodsGetNilOrEmptyParts(t *testing.T) {
+	for name, parts := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			var unmarshaled keepingUnmarshaler
+			require.NoError(t, Unmarshal(&unmarshaled, parts))
+			var marshaled [][]string
+			require.NoError(t, Marshal(keepingMarshaler{into: &marshaled}, parts))
+			require.Len(t, marshaled, 1)
+			if parts == nil {
+				assert.Nil(t, unmarshaled.parts)
+				assert.Nil(t, marshaled[0])
+			} else {
+				assert.NotNil(t, unmarshaled.parts)
+				assert.Empty(t, unmarshaled.parts)
+				assert.NotNil(t, marshaled[0])
+				assert.Empty(t, marshaled[0])
+			}
+		})
+	}
+}
