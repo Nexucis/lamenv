@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -4452,4 +4453,165 @@ func TestLamenv_UnmarshalAfterPanic(t *testing.T) {
 	m := map[string]int{}
 	assert.NoError(t, l.Unmarshal(&m, []string{"PANIC", "M"}))
 	assert.Equal(t, map[string]int{"k": 1}, m)
+}
+
+func TestUnmarshalInvalidObject(t *testing.T) {
+	t.Setenv("INVALID_A", "x")
+	testSuite := []struct {
+		name   string
+		object interface{}
+		want   string
+	}{
+		{name: "nil", object: nil, want: "lamenv: Unmarshal(nil)"},
+		{name: "nil pointer", object: (*struct{ A string })(nil), want: "lamenv: Unmarshal(nil *struct { A string })"},
+		{name: "struct by value", object: struct{ A string }{}, want: "lamenv: Unmarshal(non-pointer struct { A string })"},
+		{name: "nil map", object: map[string]string(nil), want: "lamenv: Unmarshal(nil map[string]string)"},
+		{name: "string", object: "x", want: "lamenv: Unmarshal(non-pointer string)"},
+	}
+	for _, test := range testSuite {
+		t.Run(test.name, func(t *testing.T) {
+			var err error
+			require.NotPanics(t, func() { err = Unmarshal(test.object, []string{"INVALID"}) })
+			var invalid *InvalidUnmarshalError
+			require.ErrorAs(t, err, &invalid)
+			assert.EqualError(t, err, test.want)
+		})
+	}
+}
+
+// mapWithUnmarshalEnv is a map whose method UnmarshalEnv, with a value receiver, fills it.
+type mapWithUnmarshalEnv map[string]string
+
+func (m mapWithUnmarshalEnv) UnmarshalEnv(parts []string) error {
+	m["parts"] = strings.Join(parts, "_")
+	return nil
+}
+
+// mapWithPointerUnmarshalEnv is a map whose method UnmarshalEnv, with a pointer receiver, fills it.
+type mapWithPointerUnmarshalEnv map[string]string
+
+func (m *mapWithPointerUnmarshalEnv) UnmarshalEnv(parts []string) error {
+	(*m)["parts"] = strings.Join(parts, "_")
+	return nil
+}
+
+// mapWithUnmarshalText is a map whose method UnmarshalText, with a value receiver, fills it.
+type mapWithUnmarshalText map[string]string
+
+func (m mapWithUnmarshalText) UnmarshalText(text []byte) error {
+	m["text"] = string(text)
+	return nil
+}
+
+// mapWithPointerUnmarshalText is a map whose method UnmarshalText, with a pointer receiver, fills it.
+type mapWithPointerUnmarshalText map[string]string
+
+func (m *mapWithPointerUnmarshalText) UnmarshalText(text []byte) error {
+	(*m)["text"] = string(text)
+	return nil
+}
+
+// mapReplacedByUnmarshalEnv is a map whose method UnmarshalEnv, with a pointer receiver, puts a new map in its place.
+type mapReplacedByUnmarshalEnv map[string]string
+
+func (m *mapReplacedByUnmarshalEnv) UnmarshalEnv(parts []string) error {
+	*m = mapReplacedByUnmarshalEnv{"parts": strings.Join(parts, "_")}
+	return nil
+}
+
+// mapReplacedByUnmarshalText is a map whose method UnmarshalText, with a pointer receiver, puts a new map in its place.
+type mapReplacedByUnmarshalText map[string]string
+
+func (m *mapReplacedByUnmarshalText) UnmarshalText(text []byte) error {
+	*m = mapReplacedByUnmarshalText{"text": string(text)}
+	return nil
+}
+
+// mapReplacedByFailingUnmarshalEnv is a map whose method UnmarshalEnv, with a pointer receiver, puts a new map in its
+// place, then returns an error.
+type mapReplacedByFailingUnmarshalEnv map[string]string
+
+func (m *mapReplacedByFailingUnmarshalEnv) UnmarshalEnv(parts []string) error {
+	*m = mapReplacedByFailingUnmarshalEnv{"parts": strings.Join(parts, "_")}
+	return errors.New("replaced, then failed")
+}
+
+// mapReplacedByNil is a map whose method UnmarshalEnv, with a pointer receiver, puts a nil map in its place.
+type mapReplacedByNil map[string]string
+
+func (m *mapReplacedByNil) UnmarshalEnv([]string) error {
+	*m = nil
+	return nil
+}
+
+func TestUnmarshalMapByValue(t *testing.T) {
+	t.Setenv("BYVALUE", "e")
+	t.Setenv("BYVALUE_C", "d")
+	testSuite := []struct {
+		name   string
+		object interface{}
+		want   interface{}
+		// err is the error returned, none when it's empty.
+		err string
+	}{
+		{name: "map", object: map[string]string{"a": "b"}, want: map[string]string{"a": "b", "c": "d"}},
+		{name: "UnmarshalEnv", object: mapWithUnmarshalEnv{"a": "b"}, want: mapWithUnmarshalEnv{"a": "b", "parts": "BYVALUE"}},
+		{name: "UnmarshalEnv with a pointer receiver", object: mapWithPointerUnmarshalEnv{"a": "b"}, want: mapWithPointerUnmarshalEnv{"a": "b", "parts": "BYVALUE"}},
+		{name: "UnmarshalText", object: mapWithUnmarshalText{"a": "b"}, want: mapWithUnmarshalText{"a": "b", "text": "e"}},
+		{name: "UnmarshalText with a pointer receiver", object: mapWithPointerUnmarshalText{"a": "b"}, want: mapWithPointerUnmarshalText{"a": "b", "text": "e"}},
+		{name: "UnmarshalEnv replacing the map", object: mapReplacedByUnmarshalEnv{"stale": "x"}, want: mapReplacedByUnmarshalEnv{"parts": "BYVALUE"}},
+		{name: "UnmarshalText replacing the map", object: mapReplacedByUnmarshalText{"stale": "x"}, want: mapReplacedByUnmarshalText{"text": "e"}},
+		{name: "UnmarshalEnv replacing the map, then failing", object: mapReplacedByFailingUnmarshalEnv{"stale": "x"}, want: mapReplacedByFailingUnmarshalEnv{"parts": "BYVALUE"}, err: "replaced, then failed"},
+		{name: "UnmarshalEnv replacing the map with nil", object: mapReplacedByNil{"stale": "x"}, want: mapReplacedByNil{}},
+	}
+	for _, test := range testSuite {
+		t.Run(test.name, func(t *testing.T) {
+			err := Unmarshal(test.object, []string{"BYVALUE"})
+			if test.err == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, test.err)
+			}
+			assert.Equal(t, test.want, test.object)
+		})
+	}
+}
+
+func TestMarshalNil(t *testing.T) {
+	// NIL is unset during the test, and set back as it was after it.
+	t.Setenv("NIL", "")
+	require.NoError(t, os.Unsetenv("NIL"))
+	assert.NotPanics(t, func() { assert.NoError(t, Marshal(nil, []string{"NIL"})) })
+	_, ok := os.LookupEnv("NIL")
+	assert.False(t, ok, "variable NIL exists and it shouldn't")
+}
+
+// invalidObjectField implements Unmarshaler by calling the method Unmarshal of the Lamenv decoding it with nil.
+// It keeps the error of that call instead of returning it, so the call decoding it goes on.
+type invalidObjectField struct {
+	err error
+}
+
+func (f *invalidObjectField) UnmarshalEnv(parts []string) error {
+	f.err = reentrantLamenv.Unmarshal(nil, parts)
+	return nil
+}
+
+func TestLamenv_UnmarshalInvalidObjectFromUnmarshaler(t *testing.T) {
+	t.Setenv("INVALID_A", "x")
+	t.Setenv("INVALID_M_K", "v")
+	reentrantLamenv = New()
+	var s struct {
+		Nested invalidObjectField
+		M      map[string]string
+		A      string
+	}
+	require.NoError(t, reentrantLamenv.Unmarshal(&s, []string{"INVALID"}))
+	var invalid *InvalidUnmarshalError
+	require.ErrorAs(t, s.Nested.err, &invalid)
+	assert.EqualError(t, s.Nested.err, "lamenv: Unmarshal(nil)")
+	// The failed nested call leaves the state of the call in progress alone: the fields decoded after it read their
+	// variables, also the map, which only looks at the variables not read yet.
+	assert.Equal(t, map[string]string{"k": "v"}, s.M)
+	assert.Equal(t, "x", s.A)
 }
