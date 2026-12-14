@@ -4210,6 +4210,49 @@ func TestLamenv_OverrideTagSupport(t *testing.T) {
 	assert.Equal(t, []string{"env"}, lam.tagSupports)
 }
 
+func TestUnmarshalKeepsTheArrayOfTheCallerParts(t *testing.T) {
+	t.Setenv("KCPU_A", "1")
+	t.Setenv("KCPU_B", "2")
+	parts := make([]string, 1, 4)
+	parts[0] = "KCPU"
+	var v struct{ A, B int }
+	require.NoError(t, Unmarshal(&v, parts))
+	assert.Equal(t, 1, v.A)
+	assert.Equal(t, 2, v.B)
+	assert.Equal(t, []string{"KCPU", "", "", ""}, parts[:cap(parts)])
+}
+
+func TestMarshalKeepsTheArrayOfTheCallerParts(t *testing.T) {
+	t.Setenv("KCPM_A", "")
+	t.Setenv("KCPM_B", "")
+	parts := make([]string, 1, 4)
+	parts[0] = "KCPM"
+	require.NoError(t, Marshal(&struct{ A, B int }{A: 1, B: 2}, parts))
+	assert.Equal(t, "1", os.Getenv("KCPM_A"))
+	assert.Equal(t, "2", os.Getenv("KCPM_B"))
+	assert.Equal(t, []string{"KCPM", "", "", ""}, parts[:cap(parts)])
+}
+
+func TestCopyOfLamenvKeepsItsTags(t *testing.T) {
+	t.Setenv("CLT_OTHER", "1")
+	l := New().AddTagSupport("a")
+	c := *l
+	c.AddTagSupport("b")
+	l.AddTagSupport("x")
+	var v struct {
+		F int `b:"other"`
+	}
+	require.NoError(t, c.Unmarshal(&v, []string{"CLT"}))
+	assert.Equal(t, 1, v.F)
+}
+
+func TestOverrideTagSupportKeepsTheCallerSlice(t *testing.T) {
+	tags := make([]string, 1, 4)
+	tags[0] = "a"
+	New().OverrideTagSupport(tags...).AddTagSupport("b")
+	assert.Equal(t, []string{"a", "", "", ""}, tags[:cap(tags)])
+}
+
 func TestLamenv_UnmarshalSeveralTimes(t *testing.T) {
 	type value struct {
 		X int `json:"x"`
