@@ -8,9 +8,34 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unsafe"
 )
 
-func (l *Lamenv) encode(value reflect.Value, parts []string) error {
+// cycleKey identifies a pointer, a map or a slice that Marshal is writing. The type is part of the key, so that a
+// pointer to a struct and a pointer to its first field, which have the same address, are told apart. The length is
+// only used for a slice: a shorter slice of the same array is another value.
+type cycleKey struct {
+	ptr unsafe.Pointer
+	len int
+	typ reflect.Type
+}
+
+// enter adds the pointer, the map or the slice v to seen, and returns a func that removes it. It returns an
+// *UnsupportedValueError when v is already in seen, that is when v refers to itself.
+func enter(v reflect.Value, seen map[cycleKey]struct{}) (func(), error) {
+	key := cycleKey{ptr: v.UnsafePointer(), typ: v.Type()}
+	if v.Kind() == reflect.Slice {
+		key.len = v.Len()
+	}
+	if _, ok := seen[key]; ok {
+		return nil, &UnsupportedValueError{Value: v, Str: "encountered a cycle via " + v.Type().String()}
+	}
+	seen[key] = struct{}{}
+	return func() { delete(seen, key) }, nil
+}
+
+// encode writes value. seen holds the pointers, maps and slices on the path from the object down to value.
+func (l *Lamenv) encode(value reflect.Value, parts []string, seen map[cycleKey]struct{}) error {
 	v := value
 	// ptr will be used to try if the value is implementing the interface Marshaler.
 	// if it's the case then, the implementation of the interface has the priority.
@@ -19,6 +44,11 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 		if v.IsNil() {
 			return nil
 		}
+		leave, err := enter(v, seen)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		v = v.Elem()
 	} else {
 		ptr = reflect.New(v.Type())
@@ -42,15 +72,15 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 	// the kinds that Unmarshal doesn't read, like a complex or an interface, write nothing.
 	switch k := v.Kind(); {
 	case k == reflect.Map:
-		if err := l.encodeMap(v, parts); err != nil {
+		if err := l.encodeMap(v, parts, seen); err != nil {
 			return err
 		}
 	case k == reflect.Slice, k == reflect.Array:
-		if err := l.encodeSlice(v, parts); err != nil {
+		if err := l.encodeSlice(v, parts, seen); err != nil {
 			return err
 		}
 	case k == reflect.Struct:
-		if err := l.encodeStruct(v, parts); err != nil {
+		if err := l.encodeStruct(v, parts, seen); err != nil {
 			return err
 		}
 	case isNativeKind(k):
@@ -63,35 +93,47 @@ func (l *Lamenv) encodeNative(value reflect.Value, input string) error {
 	return os.Setenv(input, nativeToString(value))
 }
 
-func (l *Lamenv) encodeSlice(value reflect.Value, parts []string) error {
+func (l *Lamenv) encodeSlice(value reflect.Value, parts []string, seen map[cycleKey]struct{}) error {
 	if value.Kind() == reflect.Slice && value.IsNil() {
 		return nil
 	}
+	if value.Kind() == reflect.Slice && value.Len() > 0 {
+		leave, err := enter(value, seen)
+		if err != nil {
+			return err
+		}
+		defer leave()
+	}
 	// The length is read at each iteration on purpose: a marshaler may shrink the slice.
 	for i := 0; i < value.Len(); i++ {
-		if err := l.encode(value.Index(i), append(parts, strconv.Itoa(i))); err != nil {
+		if err := l.encode(value.Index(i), append(parts, strconv.Itoa(i)), seen); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (l *Lamenv) encodeMap(value reflect.Value, parts []string) error {
+func (l *Lamenv) encodeMap(value reflect.Value, parts []string, seen map[cycleKey]struct{}) error {
 	if value.IsNil() {
 		return nil
 	}
+	leave, err := enter(value, seen)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	iter := value.MapRange()
 	for iter.Next() {
 		k := iter.Key()
 		v := iter.Value()
-		if err := l.encode(v, append(parts, nativeToString(k))); err != nil {
+		if err := l.encode(v, append(parts, nativeToString(k)), seen); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
+func (l *Lamenv) encodeStruct(value reflect.Value, parts []string, seen map[cycleKey]struct{}) error {
 	for i := range value.NumField() {
 		field := value.Field(i)
 		fieldType := value.Type().Field(i)
@@ -104,7 +146,7 @@ func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
 			continue
 		}
 		if tag.inline {
-			if err := l.encode(field, parts); err != nil {
+			if err := l.encode(field, parts, seen); err != nil {
 				return err
 			}
 			continue
@@ -113,7 +155,7 @@ func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
 			continue
 		}
 
-		if err := l.encode(value.Field(i), append(parts, tag.name)); err != nil {
+		if err := l.encode(value.Field(i), append(parts, tag.name), seen); err != nil {
 			return err
 		}
 	}

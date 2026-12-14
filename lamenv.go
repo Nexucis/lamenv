@@ -64,6 +64,19 @@ func (e *InvalidUnmarshalError) Error() string {
 	return "lamenv: Unmarshal(nil " + e.Type.String() + ")"
 }
 
+// An UnsupportedValueError is returned by Marshal when it's given a value it can't write,
+// like a value that refers to itself.
+type UnsupportedValueError struct {
+	// Value is the value that can't be written.
+	Value reflect.Value
+	// Str describes why.
+	Str string
+}
+
+func (e *UnsupportedValueError) Error() string {
+	return "lamenv: unsupported value: " + e.Str
+}
+
 // Unmarshal is looking at the object to guess which environment variable is matching.
 //
 // Maps and pointers (to a struct, string, int, etc) are accepted as object.
@@ -182,6 +195,9 @@ func Unmarshal(object any, parts []string) error {
 // or APP_HOSTS_0_NAME for an array of struct.
 // Nothing is written for the kinds Unmarshal doesn't read: a complex, a chan, a func, an interface, a uintptr,
 // an unsafe pointer, or a pointer to a pointer. Marshal returns no error for them.
+// A value that refers to itself, through a pointer, a map or a slice, returns an *UnsupportedValueError.
+// A value reached twice by two paths, like a pointer held by two fields, is written twice.
+// The variables written before an error, a cycle included, stay set.
 //
 // Marshal sets the variables in the environment of the current process, with os.Setenv, until they are unset.
 // The processes started afterwards inherit them, unless they are given another environment.
@@ -374,7 +390,7 @@ func (l *Lamenv) Marshal(object any, parts []string) error {
 	if object == nil {
 		return nil
 	}
-	return l.encode(reflect.ValueOf(object), parts)
+	return l.encode(reflect.ValueOf(object), parts, map[cycleKey]struct{}{})
 }
 
 // AddTagSupport modify the current tag list supported by adding the one passed as a parameter.

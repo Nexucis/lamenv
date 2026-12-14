@@ -5780,3 +5780,120 @@ func TestMarshalOmitemptyArray(t *testing.T) {
 		})
 	}
 }
+
+type cyclePointerNode struct {
+	Name  string
+	Peers [1]*cyclePointerNode
+}
+
+type cycleNext struct {
+	Name string
+	Next *cycleNext
+}
+
+type cycleSlice []cycleSlice
+
+type cycleMap map[string]cycleMap
+
+func TestMarshalCycle(t *testing.T) {
+	selfPointer := &cyclePointerNode{Name: "n"}
+	selfPointer.Peers[0] = selfPointer
+	selfNext := &cycleNext{Name: "n"}
+	selfNext.Next = selfNext
+	selfSlice := make(cycleSlice, 1)
+	selfSlice[0] = selfSlice
+	selfMap := cycleMap{}
+	selfMap["a"] = selfMap
+
+	tests := []struct {
+		title   string
+		object  any
+		message string
+	}{
+		{
+			title:   "pointer through an array of pointers",
+			object:  selfPointer,
+			message: "lamenv: unsupported value: encountered a cycle via *lamenv.cyclePointerNode",
+		},
+		{
+			title:   "pointer",
+			object:  selfNext,
+			message: "lamenv: unsupported value: encountered a cycle via *lamenv.cycleNext",
+		},
+		{
+			title:   "slice",
+			object:  &struct{ S cycleSlice }{S: selfSlice},
+			message: "lamenv: unsupported value: encountered a cycle via lamenv.cycleSlice",
+		},
+		{
+			title:   "map",
+			object:  selfMap,
+			message: "lamenv: unsupported value: encountered a cycle via lamenv.cycleMap",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			// The rows of a pointer write MCYC_NAME before they meet the cycle. t.Setenv restores it when the subtest
+			// ends, and os.Unsetenv leaves it unset until then.
+			t.Setenv("MCYC_NAME", "")
+			require.NoError(t, os.Unsetenv("MCYC_NAME"))
+			err := Marshal(test.object, []string{"MCYC"})
+			var unsupported *UnsupportedValueError
+			require.ErrorAs(t, err, &unsupported)
+			assert.Equal(t, test.message, err.Error())
+			assert.True(t, strings.HasPrefix(err.Error(), "lamenv: unsupported value: encountered a cycle via "))
+			assert.True(t, unsupported.Value.IsValid())
+		})
+	}
+}
+
+func TestMarshalSharedValueIsNotACycle(t *testing.T) {
+	type pair struct{ A, B *int }
+	type withFirst struct {
+		First int
+		Ptr   *int
+	}
+	type item struct {
+		Name string
+		Sub  []item
+	}
+	one := 1
+	w := &withFirst{First: 5}
+	w.Ptr = &w.First
+	items := []item{{Name: "x"}, {Name: "y"}}
+	// items[1].Sub is a shorter slice of the array of items: it has the same address and the same type,
+	// but another length, so it is another value.
+	items[1].Sub = items[:1]
+
+	tests := []struct {
+		title    string
+		object   any
+		expected map[string]string
+	}{
+		{
+			title:    "pointer held by two fields",
+			object:   &pair{A: &one, B: &one},
+			expected: map[string]string{"MSVC_A": "1", "MSVC_B": "1"},
+		},
+		{
+			title:    "pointer to a struct next to a pointer to its first field",
+			object:   w,
+			expected: map[string]string{"MSVC_FIRST": "5", "MSVC_PTR": "5"},
+		},
+		{
+			title:  "slice holding a shorter slice of its own array",
+			object: &struct{ L []item }{L: items},
+			expected: map[string]string{
+				"MSVC_L_0_NAME":       "x",
+				"MSVC_L_1_NAME":       "y",
+				"MSVC_L_1_SUB_0_NAME": "x",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.title, func(t *testing.T) {
+			// marshaledEnv requires no error.
+			assert.Equal(t, test.expected, marshaledEnv(t, test.object, "MSVC"))
+		})
+	}
+}
