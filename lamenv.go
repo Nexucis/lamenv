@@ -9,6 +9,7 @@ package lamenv
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -167,7 +168,7 @@ func (e *InvalidUnmarshalError) Error() string {
 //	}
 //	var t T
 //	lamenv.Unmarshal(&t, []string{"MY_PREFIX"})
-func Unmarshal(object interface{}, parts []string) error {
+func Unmarshal(object any, parts []string) error {
 	return New().Unmarshal(object, parts)
 }
 
@@ -234,7 +235,7 @@ func Unmarshal(object interface{}, parts []string) error {
 // In addition, if the key is "-", the field is ignored.
 //
 // parts is the list of prefix of the future environment variable. It can be empty.
-func Marshal(object interface{}, parts []string) error {
+func Marshal(object any, parts []string) error {
 	return New().Marshal(object, parts)
 }
 
@@ -278,9 +279,7 @@ type Lamenv struct {
 // The struct can then be fine tuned using the appropriate exported method.
 func New() *Lamenv {
 	return &Lamenv{
-		tagSupports: []string{
-			"yaml", "json", "mapstructure",
-		},
+		tagSupports: slices.Clone(defaultTagSupported),
 	}
 }
 
@@ -291,7 +290,7 @@ func New() *Lamenv {
 // Lamenv, goes on with the call in progress: the variables read before it, or by it, are not read again by a map.
 // A copy of the Lamenv isn't the same Lamenv, even when it's made during the call: its calls start like the calls
 // of a new one.
-func (l *Lamenv) Unmarshal(object interface{}, parts []string) error {
+func (l *Lamenv) Unmarshal(object any, parts []string) error {
 	// The object is checked before a call starts, so an invalid object returns without reading the environment.
 	rv := reflect.ValueOf(object)
 	if !rv.IsValid() || (rv.Kind() != reflect.Pointer && rv.Kind() != reflect.Map) || rv.IsNil() {
@@ -354,11 +353,11 @@ type unmarshalCall struct {
 func environ() map[string]bool {
 	env := make(map[string]bool)
 	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
 			continue
 		}
-		env[envSplit[0]] = true
+		env[key] = true
 	}
 	return env
 }
@@ -366,7 +365,7 @@ func environ() map[string]bool {
 // Marshal writes the object as environment variables. A nil object or a nil pointer writes nothing.
 // It works like the function Marshal, with the tags supported by l:
 // see [Marshal] for what is written and who can read the variables.
-func (l *Lamenv) Marshal(object interface{}, parts []string) error {
+func (l *Lamenv) Marshal(object any, parts []string) error {
 	if object == nil {
 		return nil
 	}
@@ -461,11 +460,11 @@ func buildEnvVariable(parts []string) string {
 func containsPrefix(parts []string) bool {
 	prefix := buildEnvVariable(parts) + "_"
 	for _, e := range os.Environ() {
-		envSplit := strings.SplitN(e, "=", 2)
-		if len(envSplit) != 2 {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
 			continue
 		}
-		if strings.HasPrefix(envSplit[0], prefix) {
+		if strings.HasPrefix(key, prefix) {
 			return true
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -24,13 +25,13 @@ func (l *Lamenv) encode(value reflect.Value, parts []string) error {
 		ptr.Elem().Set(v)
 	}
 
-	if p, ok := ptr.Interface().(Marshaler); ok {
+	if p, ok := reflect.TypeAssert[Marshaler](ptr); ok {
 		// The method gets a copy, because it may keep the parts or change them, while the library appends to the
-		// same slice for the next fields. parts[:0:0] keeps a nil slice nil and an empty one empty.
-		return p.MarshalEnv(append(parts[:0:0], parts...))
+		// same slice for the next fields. slices.Clone keeps a nil slice nil and an empty one empty.
+		return p.MarshalEnv(slices.Clone(parts))
 	}
 
-	if p, ok := ptr.Interface().(encoding.TextMarshaler); ok {
+	if p, ok := reflect.TypeAssert[encoding.TextMarshaler](ptr); ok {
 		raw, err := p.MarshalText()
 		if err != nil {
 			return err
@@ -66,6 +67,7 @@ func (l *Lamenv) encodeSlice(value reflect.Value, parts []string) error {
 	if value.Kind() == reflect.Slice && value.IsNil() {
 		return nil
 	}
+	// The length is read at each iteration on purpose: a marshaler may shrink the slice.
 	for i := 0; i < value.Len(); i++ {
 		if err := l.encode(value.Index(i), append(parts, strconv.Itoa(i))); err != nil {
 			return err
@@ -90,7 +92,7 @@ func (l *Lamenv) encodeMap(value reflect.Value, parts []string) error {
 }
 
 func (l *Lamenv) encodeStruct(value reflect.Value, parts []string) error {
-	for i := 0; i < value.NumField(); i++ {
+	for i := range value.NumField() {
 		field := value.Field(i)
 		fieldType := value.Type().Field(i)
 		if len(fieldType.PkgPath) > 0 {
@@ -124,9 +126,9 @@ type isZeroer interface {
 }
 
 var (
-	isZeroerType      = reflect.TypeOf((*isZeroer)(nil)).Elem()
-	marshalerType     = reflect.TypeOf((*Marshaler)(nil)).Elem()
-	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+	isZeroerType      = reflect.TypeFor[isZeroer]()
+	marshalerType     = reflect.TypeFor[Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
 // isZero reports whether v is zero for the option omitempty: by its method IsZero when it has one,
@@ -155,7 +157,7 @@ func isZero(v reflect.Value) bool {
 			// MarshalEnv or MarshalText writes the elements, with their unexported fields.
 			return v.IsZero()
 		}
-		for i := 0; i < v.Len(); i++ {
+		for i := range v.Len() {
 			if !isZero(v.Index(i)) {
 				return false
 			}
@@ -185,7 +187,7 @@ func isZero(v reflect.Value) bool {
 			// MarshalEnv or MarshalText also writes the unexported fields, like the address in a netip.Addr.
 			return v.IsZero()
 		}
-		for i := 0; i < v.NumField(); i++ {
+		for i := range v.NumField() {
 			if len(vt.Field(i).PkgPath) > 0 {
 				continue // Private field
 			}
@@ -228,7 +230,7 @@ func zeroByMethod(v reflect.Value) (zero, ok, panicked bool) {
 		}
 		v = v.Addr()
 	}
-	z, implemented := v.Interface().(isZeroer)
+	z, implemented := reflect.TypeAssert[isZeroer](v)
 	if !implemented {
 		return false, false, false
 	}

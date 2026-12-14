@@ -83,8 +83,8 @@ type proxyWithIgnoredInline struct {
 
 // proxyWithUndecodedInline has an inline field of a kind that decode doesn't decode, so it reads no variable.
 type proxyWithUndecodedInline struct {
-	Any interface{} `json:"any,inline"`
-	URL string      `json:"url"`
+	Any any    `json:"any,inline"`
+	URL string `json:"url"`
 }
 
 // proxyWithInlineArray has an inline array, read from the variables named after the struct and an index.
@@ -183,15 +183,12 @@ func TestUnmarshalWithOverriding(t *testing.T) {
 	for _, test := range testSuite {
 		t.Run(test.title, func(t *testing.T) {
 			for k, v := range test.env {
-				_ = os.Setenv(k, v)
+				t.Setenv(k, v)
 			}
 			c := &finalStruct{}
 			assert.NoError(t, json.Unmarshal([]byte(test.jason), c))
 			assert.NoError(t, Unmarshal(c, []string{}))
 			assert.Equal(t, test.result, *c)
-			for k := range test.env {
-				_ = os.Unsetenv(k)
-			}
 		})
 	}
 
@@ -380,7 +377,7 @@ type relabeledNode struct {
 	Name     nodeName                      `json:"name,inline"`
 	Label    string                        `json:"next"`
 	Alias    *relabeledNodeAlias           `yaml:"next"`
-	Z        interface{}                   `json:"z"`
+	Z        any                           `json:"z"`
 	Children map[string]relabeledNodeAlias `json:"children"`
 }
 
@@ -419,7 +416,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	// chainOfA returns a concatNode with n nested values through the field A.
 	chainOfA := func(n int) *concatNode {
 		c := &concatNode{}
-		for i := 0; i < n; i++ {
+		for range n {
 			c = &concatNode{A: c}
 		}
 		return c
@@ -437,7 +434,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	}
 	type mapNode struct {
 		Value string             `json:"value"`
-		Z     interface{}        `json:"z"`
+		Z     any                `json:"z"`
 		M     map[string]mapNode `json:"m"`
 	}
 	// mapAndField leads to the same prefix through the field M with the key "k", and through the field M_K.
@@ -445,7 +442,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 		M     map[string]mapAndField `json:"m"`
 		MK    *mapAndField           `json:"m_k"`
 		Value string                 `json:"value"`
-		Z     interface{}            `json:"z"`
+		Z     any                    `json:"z"`
 	}
 	// dupNode has two fields with the same name, given by different tags.
 	type dupNode struct {
@@ -457,7 +454,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	type fieldAndSlice struct {
 		L0 *fieldAndSlice   `json:"l_0"`
 		L  []*fieldAndSlice `json:"l"`
-		Z  interface{}      `json:"z"`
+		Z  any              `json:"z"`
 	}
 	// selfPointer can only point to itself.
 	type selfPointer *selfPointer
@@ -498,7 +495,7 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 	type hiddenPerson struct {
 		namedBase `mapstructure:",squash"`
 		Ignored   nodeName      `mapstructure:"-,squash"`
-		Any       interface{}   `json:"any,inline"`
+		Any       any           `json:"any,inline"`
 		Parent    *hiddenPerson `json:"parent"`
 	}
 	// namedPointer is a pointer to a type implementing encoding.TextUnmarshaler, but it has no method itself.
@@ -523,9 +520,9 @@ func TestUnmarshalRecursiveType(t *testing.T) {
 
 	testSuites := []struct {
 		title  string
-		config interface{}
+		config any
 		env    map[string]string
-		result interface{}
+		result any
 		err    string
 	}{
 		{
@@ -1332,9 +1329,9 @@ func TestUnmarshal(t *testing.T) {
 	testSuites := []struct {
 		title  string
 		parts  []string
-		config interface{}
+		config any
 		env    map[string]string
-		result interface{}
+		result any
 	}{
 		{
 			title: "simple config with native type",
@@ -2451,7 +2448,7 @@ func TestUnmarshal(t *testing.T) {
 			config: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Any     *interface{}              `json:"any,omitempty"`
+				Any     *any                      `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
 			}{},
@@ -2466,7 +2463,7 @@ func TestUnmarshal(t *testing.T) {
 			result: &struct {
 				Uintptr *uintptr                  `json:"uintptr,omitempty"`
 				Complex *complex128               `json:"complex,omitempty"`
-				Any     *interface{}              `json:"any,omitempty"`
+				Any     *any                      `json:"any,omitempty"`
 				Pointer **int                     `json:"pointer,omitempty"`
 				Proxy   *proxyWithUndecodedInline `json:"proxy,omitempty"`
 			}{},
@@ -2542,9 +2539,9 @@ func TestUnmarshalNumberRange(t *testing.T) {
 	}
 	testSuites := []struct {
 		title  string
-		config interface{}
+		config any
 		env    map[string]string
-		result interface{}
+		result any
 		err    error
 	}{
 		{
@@ -2821,7 +2818,7 @@ func TestUnmarshalNumberRange(t *testing.T) {
 func TestMarshal(t *testing.T) {
 	testSuite := []struct {
 		title  string
-		conf   interface{}
+		conf   any
 		parts  []string
 		result map[string]string
 		// resultNotExist is a list of environment variable that shouldn't exist
@@ -3374,8 +3371,8 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		I int `json:"i"`
 	}
 	type withInterface struct {
-		I interface{} `json:"i"`
-		B iOnly       `json:"b"`
+		I any   `json:"i"`
+		B iOnly `json:"b"`
 	}
 	// DET_A_B_S alone is ambiguous for this type: it can be the field b_s of the key "a", or the field s of the key "a_b".
 	type withSecretAndField struct {
@@ -3441,14 +3438,14 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 	testSuites := []struct {
 		title string
 		// config returns a new map to decode the environment variables into.
-		config func() interface{}
+		config func() any
 		env    map[string]string
-		result interface{}
+		result any
 		err    string
 	}{
 		{
 			title:  "resolved by a variable of a parent field",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_X": "2",
@@ -3457,7 +3454,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "resolved by a variable of a sibling field",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_B_X": "1",
 				"DET_A_B_Y": "2",
@@ -3466,7 +3463,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not resolved",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_B_X": "1",
 				"DET_C_B_X": "2",
@@ -3475,7 +3472,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_X": "2",
@@ -3486,7 +3483,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys before its turn",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				// DET_A_A sorts before DET_A_B_X, so the key "a" reads DET_A_B_X before it is visited.
 				"DET_A_A":   "1",
@@ -3497,7 +3494,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys of a map of slices",
-			config: func() interface{} { return &map[string][]element{} },
+			config: func() any { return &map[string][]element{} },
 			env: map[string]string{
 				"DET_A_0_X": "1",
 				// it can be the field B[0].X of the first element of the key "a",
@@ -3509,7 +3506,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys through a nested map",
-			config: func() interface{} { return &map[string]withMapBC{} },
+			config: func() any { return &map[string]withMapBC{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_Z": "2",
@@ -3520,7 +3517,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by a nested map of a key decoded after",
-			config: func() interface{} { return &map[string]withNestedMap{} },
+			config: func() any { return &map[string]withNestedMap{} },
 			env: map[string]string{
 				// it can be the field B.M.K of the key "a", or the key "k" of the field M of the key "a_b".
 				// The key "a" is decoded first and reads it. The map M of the key "a_b" only looks at the variables
@@ -3529,7 +3526,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 				"DET_A_B_Z":   "2",
 				"DET_A_M_X":   "3",
 			},
-			result: func() interface{} {
+			result: func() any {
 				a := withNestedMap{M: map[string]int{"x": 3}}
 				a.B.M.K = 1
 				return &map[string]withNestedMap{"a": a, "a_b": {M: map[string]int{}, Z: 2}}
@@ -3537,7 +3534,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys of a map in the value",
-			config: func() interface{} { return &map[string]withMap{} },
+			config: func() any { return &map[string]withMap{} },
 			env: map[string]string{
 				// they are all read to decode the key "k", and the map in its value reads DET_K_M_A_B_X for two keys.
 				"DET_K_M_A_X":   "1",
@@ -3548,7 +3545,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys through an encoding.TextUnmarshaler",
-			config: func() interface{} { return &map[string]withAddresses{} },
+			config: func() any { return &map[string]withAddresses{} },
 			env: map[string]string{
 				"DET_K_A": "1",
 				// it can be the field B of the key "k", or the field X of the key "k_b".
@@ -3559,7 +3556,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "found again by a variable read by an Unmarshaler",
-			config: func() interface{} { return &map[string]withSecret{} },
+			config: func() any { return &map[string]withSecret{} },
 			env: map[string]string{
 				"DET_API_LABELS_TEAM": "core",
 				// The Unmarshaler reads it without the map knowing, so it still finds the key "api" afterwards.
@@ -3570,7 +3567,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read twice by the same key",
-			config: func() interface{} { return &map[string]withInlined{} },
+			config: func() any { return &map[string]withInlined{} },
 			env: map[string]string{
 				// it is read by the field X of the inlined struct, and by the field X.
 				"DET_K_X": "1",
@@ -3580,7 +3577,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by every key it can belong to",
-			config: func() interface{} { return &map[string]server{} },
+			config: func() any { return &map[string]server{} },
 			env: map[string]string{
 				// it can be the field Address.Host of the key "a", or the field Host of the key "a_address".
 				// But the key "a" doesn't read it, because only DET_A_ADDRESS is read to decode the field Address.
@@ -3595,7 +3592,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "found by a variable it doesn't read",
-			config: func() interface{} { return &map[string]withAddress{} },
+			config: func() any { return &map[string]withAddress{} },
 			env: map[string]string{
 				"DET_B_A": "1",
 				// it can only be the field Z.Host of the key "b", but only DET_B_Z is read to decode the field Z.
@@ -3606,7 +3603,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by a key with a gap in the slice indexes",
-			config: func() interface{} { return &map[string]withSlice{} },
+			config: func() any { return &map[string]withSlice{} },
 			env: map[string]string{
 				// it can be the field X of the key "k_l_1", or the field X of the element L[1] of the key "k".
 				// But the key "k" doesn't read it, because the elements of a slice are read from the index 0.
@@ -3621,7 +3618,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by a key through an element after the first",
-			config: func() interface{} { return &map[string]withSliceAndField{} },
+			config: func() any { return &map[string]withSliceAndField{} },
 			env: map[string]string{
 				"DET_K_L_0_Y": "2",
 				// The key "k" reads it as the field X of the element L[1],
@@ -3632,7 +3629,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by a field that isn't decoded",
-			config: func() interface{} { return &map[string]withInterface{} },
+			config: func() any { return &map[string]withInterface{} },
 			env: map[string]string{
 				// it can only be the field B.I of the key "a", since the interface I is not decoded.
 				// The key "a_b" doesn't read it, so it doesn't hide the key "a".
@@ -3646,7 +3643,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by an array",
-			config: func() interface{} { return &map[string]withArray{} },
+			config: func() any { return &map[string]withArray{} },
 			env: map[string]string{
 				"DET_A_B_I":   "1",
 				"DET_A_B_B_I": "2",
@@ -3658,7 +3655,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by a pointer to a pointer",
-			config: func() interface{} { return &map[string]withPtrPtr{} },
+			config: func() any { return &map[string]withPtrPtr{} },
 			env:    leafEnv,
 			// decode allocates the pointer F, but only follows one pointer, so it doesn't decode the second one.
 			result: &map[string]withPtrPtr{
@@ -3668,37 +3665,37 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "not read by a func",
-			config: func() interface{} { return &map[string]withFunc{} },
+			config: func() any { return &map[string]withFunc{} },
 			env:    leafEnv,
 			result: &map[string]withFunc{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
 		},
 		{
 			title:  "not read by a chan",
-			config: func() interface{} { return &map[string]withChan{} },
+			config: func() any { return &map[string]withChan{} },
 			env:    leafEnv,
 			result: &map[string]withChan{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
 		},
 		{
 			title:  "not read by a complex64",
-			config: func() interface{} { return &map[string]withComplex64{} },
+			config: func() any { return &map[string]withComplex64{} },
 			env:    leafEnv,
 			result: &map[string]withComplex64{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
 		},
 		{
 			title:  "not read by a complex128",
-			config: func() interface{} { return &map[string]withComplex128{} },
+			config: func() any { return &map[string]withComplex128{} },
 			env:    leafEnv,
 			result: &map[string]withComplex128{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
 		},
 		{
 			title:  "not read by a uintptr",
-			config: func() interface{} { return &map[string]withUintptr{} },
+			config: func() any { return &map[string]withUintptr{} },
 			env:    leafEnv,
 			result: &map[string]withUintptr{"a": {N: fOnly{F: 3}, X: 2}, "a_n": {X: 1}},
 		},
 		{
 			title:  "finding a key only through a variable another key reads",
-			config: func() interface{} { return &map[string]withTaggedAddressA{} },
+			config: func() any { return &map[string]withTaggedAddressA{} },
 			env: map[string]string{
 				"DET_K_A": "1",
 				// The key "k" is decoded first, since its name is shorter, and reads it.
@@ -3709,7 +3706,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys, one of them found through it and through its own variable",
-			config: func() interface{} { return &map[string]withTaggedAddressZ{} },
+			config: func() any { return &map[string]withTaggedAddressZ{} },
 			env: map[string]string{
 				"DET_K_Z": "1",
 				// The key "k" reads it first. The key "k_b" is decoded too, since DET_K_B_Z finds it, and reads it.
@@ -3720,7 +3717,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "finding a key only through a variable another key reads, sorted first",
-			config: func() interface{} { return &map[string]withTaggedAddressZ{} },
+			config: func() any { return &map[string]withTaggedAddressZ{} },
 			env: map[string]string{
 				// It sorts before DET_K_Z, but the key "k" is still decoded first.
 				"DET_K_B_X": "h:1",
@@ -3730,7 +3727,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by several keys when one is an Unmarshaler",
-			config: func() interface{} { return &map[string]withSecretAndField{} },
+			config: func() any { return &map[string]withSecretAndField{} },
 			env: map[string]string{
 				"DET_A_X":   "1",
 				"DET_A_B_X": "2",
@@ -3745,7 +3742,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 		},
 		{
 			title:  "read by an Unmarshaler only",
-			config: func() interface{} { return &map[string]withSecretAndField{} },
+			config: func() any { return &map[string]withSecretAndField{} },
 			env: map[string]string{
 				"DET_A_B_X": "2",
 				// The Unmarshaler of the key "a_b" reads it without the map knowing,
@@ -3762,7 +3759,7 @@ func TestUnmarshalMapWithAmbiguousVariable(t *testing.T) {
 			}
 			// The environment variables are stored in a map, which is iterated in a random order.
 			// Decoding several times makes sure the result doesn't depend on this order.
-			for i := 0; i < 50; i++ {
+			for range 50 {
 				config := test.config()
 				err := Unmarshal(config, []string{"DET"})
 				if test.err != "" {
@@ -3843,14 +3840,14 @@ func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) 
 	testSuites := []struct {
 		title string
 		// config returns a new map to decode the environment variables into.
-		config func() interface{}
+		config func() any
 		env    map[string]string
-		result interface{}
+		result any
 		err    string
 	}{
 		{
 			title:  "read by several keys",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"SAME_A_X":   "1",
 				"SAME_A_B_X": "2",
@@ -3860,7 +3857,7 @@ func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) 
 		},
 		{
 			title:  "read by an Unmarshaler only",
-			config: func() interface{} { return &map[string]value{} },
+			config: func() any { return &map[string]value{} },
 			env: map[string]string{
 				"SAME_A_B_X": "2",
 				"SAME_A_B_S": "7",
@@ -3869,7 +3866,7 @@ func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) 
 		},
 		{
 			title:  "read by several keys, as the variable named after one of them",
-			config: func() interface{} { return &map[string]passwordOrFile{} },
+			config: func() any { return &map[string]passwordOrFile{} },
 			env: map[string]string{
 				"SAME_DB": "secret",
 				// It is the file of the key "db", and the password of the key "db_file", found through SAME_DB_FILE_FILE.
@@ -3884,7 +3881,7 @@ func TestUnmarshalMapWithVariableReadByUnmarshalerOfTheSameLamenv(t *testing.T) 
 			for k, v := range test.env {
 				t.Setenv(k, v)
 			}
-			for i := 0; i < 50; i++ {
+			for range 50 {
 				unmarshalerLamenv = New()
 				config := test.config()
 				err := unmarshalerLamenv.Unmarshal(config, []string{"SAME"})
@@ -3944,7 +3941,7 @@ func TestUnmarshalMapWithSharedVariableReadByUnmarshaler(t *testing.T) {
 			for k, v := range test.env {
 				t.Setenv(k, v)
 			}
-			for i := 0; i < 50; i++ {
+			for range 50 {
 				unmarshalerLamenv = New()
 				c := map[string]database{}
 				require.NoError(t, unmarshalerLamenv.Unmarshal(&c, test.prefix))
@@ -4094,9 +4091,9 @@ func TestUnmarshalMapFillsTheKeysAlreadyThere(t *testing.T) {
 	testSuites := []struct {
 		title string
 		// config is the map to decode the environment variables into, already filled.
-		config interface{}
+		config any
 		env    map[string]string
-		result interface{}
+		result any
 	}{
 		{
 			title:  "variable read",
@@ -4457,7 +4454,7 @@ func TestUnmarshalInvalidObject(t *testing.T) {
 	t.Setenv("INVALID_A", "x")
 	testSuite := []struct {
 		name   string
-		object interface{}
+		object any
 		want   string
 	}{
 		{name: "nil", object: nil, want: "lamenv: Unmarshal(nil)"},
@@ -4547,8 +4544,8 @@ func TestUnmarshalMapByValue(t *testing.T) {
 	t.Setenv("BYVALUE_C", "d")
 	testSuite := []struct {
 		name   string
-		object interface{}
-		want   interface{}
+		object any
+		want   any
 		// err is the error returned, none when it's empty.
 		err string
 	}{
@@ -4624,8 +4621,8 @@ func TestMarshalFloat(t *testing.T) {
 	testSuite := []struct {
 		name string
 		// object is what is written, and empty is a new value of the same type to read it back into.
-		object interface{}
-		empty  interface{}
+		object any
+		empty  any
 		want   string
 	}{
 		{name: "decimals", object: &f64{F: 1.23456789}, empty: &f64{}, want: "1.23456789"},
@@ -5290,7 +5287,7 @@ func TestMarshalArrayKinds(t *testing.T) {
 	}
 	testSuites := []struct {
 		title  string
-		object interface{}
+		object any
 		want   map[string]string
 	}{
 		{
@@ -5331,7 +5328,7 @@ func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
 		C  complex128
 		Ch chan int
 		F  func()
-		I  interface{}
+		I  any
 		U  uintptr
 		PP **int
 		UP unsafe.Pointer
@@ -5348,9 +5345,32 @@ func TestMarshalSkipsKindsNotDecoded(t *testing.T) {
 	}
 }
 
+type shrinkHolder struct {
+	Items []shrinkItem
+}
+
+// shrinkItem's MarshalEnv empties the slice it belongs to while Marshal encodes it.
+type shrinkItem struct {
+	holder *shrinkHolder
+}
+
+func (s shrinkItem) MarshalEnv(_ []string) error {
+	s.holder.Items = s.holder.Items[:0]
+	return nil
+}
+
+func TestMarshalSliceShrunkByMarshaler(t *testing.T) {
+	h := &shrinkHolder{}
+	h.Items = []shrinkItem{{holder: h}, {holder: h}}
+	require.NotPanics(t, func() {
+		require.NoError(t, Marshal(h, []string{"SHRINK"}))
+	})
+	assert.Empty(t, h.Items)
+}
+
 // marshaledEnv marshals object with the given prefix, and returns the environment variables it sets.
 // The variables starting with the prefix are unset before, and restored after the test.
-func marshaledEnv(t *testing.T, object interface{}, prefix string) map[string]string {
+func marshaledEnv(t *testing.T, object any, prefix string) map[string]string {
 	t.Helper()
 	withPrefix := func() map[string]string {
 		env := map[string]string{}
@@ -5378,7 +5398,7 @@ func marshaledEnv(t *testing.T, object interface{}, prefix string) map[string]st
 }
 
 // omitField holds a field with the option omitempty, written as <prefix>_F.
-type omitField[T interface{}] struct {
+type omitField[T any] struct {
 	F T `json:"f,omitempty"`
 }
 
@@ -5470,8 +5490,8 @@ func TestMarshalOmitemptyWithIsZero(t *testing.T) {
 		T time.Time `json:"t"`
 	}
 	type interfaceHolder struct {
-		I interface{} `json:"i"`
-		N int         `json:"n"`
+		I any `json:"i"`
+		N int `json:"n"`
 	}
 	type pointerHolder struct {
 		P *alwaysSet `json:"p"`
@@ -5482,7 +5502,7 @@ func TestMarshalOmitemptyWithIsZero(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name     string
-		input    interface{}
+		input    any
 		expected map[string]string
 	}{
 		{name: "time set", input: omitField[time.Time]{F: at}, expected: map[string]string{"OMIT_F": "2024-01-02T03:04:05Z"}},
@@ -5632,12 +5652,12 @@ func TestMarshalOmitemptyArray(t *testing.T) {
 		A [2]int `json:"a"`
 	}
 	type interfaceArrayHolder struct {
-		I [1]interface{} `json:"i"`
-		N int            `json:"n"`
+		I [1]any `json:"i"`
+		N int    `json:"n"`
 	}
 	for _, tc := range []struct {
 		name     string
-		input    interface{}
+		input    any
 		expected map[string]string
 	}{
 		{name: "zero array", input: omitField[[2]int]{}, expected: map[string]string{}},
@@ -5655,7 +5675,7 @@ func TestMarshalOmitemptyArray(t *testing.T) {
 		{name: "array of zero times", input: omitField[[1]time.Time]{}, expected: map[string]string{}},
 		{
 			name:     "struct holding an array of an interface holding a nil pointer",
-			input:    omitField[interfaceArrayHolder]{F: interfaceArrayHolder{I: [1]interface{}{(*int)(nil)}}},
+			input:    omitField[interfaceArrayHolder]{F: interfaceArrayHolder{I: [1]any{(*int)(nil)}}},
 			expected: map[string]string{},
 		},
 		{

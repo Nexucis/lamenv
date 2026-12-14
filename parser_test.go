@@ -12,7 +12,7 @@ import (
 func TestNew(t *testing.T) {
 	testSuites := []struct {
 		title  string
-		config interface{}
+		config any
 		result *ring
 	}{
 		{
@@ -85,7 +85,7 @@ func TestNew(t *testing.T) {
 				MyMap       map[string]string `mapstructure:"my_map"`
 				Slice       []string
 				Array       [1]int
-				MyInterface interface{}
+				MyInterface any
 			}{},
 			result: &ring{
 				kind:  root,
@@ -132,7 +132,7 @@ func TestNew(t *testing.T) {
 				MyMap       map[string]string `mapstructure:"my_map"`
 				Slice       []string
 				Array       [1]int
-				MyInterface interface{} `yaml:"my_interface"`
+				MyInterface any `yaml:"my_interface"`
 			}{},
 			result: &ring{
 				kind:  root,
@@ -174,9 +174,9 @@ func TestNew(t *testing.T) {
 		{
 			title: "ignoring and squashing item in struct",
 			config: struct {
-				MyInterface interface{} `json:"-" yaml:"-"`
-				Title       string      `yaml:",inline"`
-				OtherTitle  string      `mapstructure:",inline"`
+				MyInterface any    `json:"-" yaml:"-"`
+				Title       string `yaml:",inline"`
+				OtherTitle  string `mapstructure:",inline"`
 			}{},
 			result: &ring{
 				kind:  root,
@@ -532,7 +532,7 @@ func TestGuessPrefixThroughSharedRings(t *testing.T) {
 	// field X, the last one having only a field Z. The rings of the two pointers share their children,
 	// so 2^64 paths lead to the field Z.
 	children := []*ring{{kind: leaf, value: "Z"}}
-	for i := 0; i < 64; i++ {
+	for range 64 {
 		next := children
 		children = []*ring{
 			{kind: nodeSquashed, children: next},
@@ -859,7 +859,7 @@ func TestGuessPrefixWithSliceIndex(t *testing.T) {
 	}
 	testSuites := []struct {
 		title  string
-		config interface{}
+		config any
 		part   string
 		result string
 		err    string
